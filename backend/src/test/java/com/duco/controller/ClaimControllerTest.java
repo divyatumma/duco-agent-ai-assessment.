@@ -3,8 +3,9 @@ package com.duco.controller;
 import com.duco.dto.AnalyzeClaimRequest;
 import com.duco.dto.ClaimResultResponse;
 import com.duco.dto.LetterDraftsResponse;
-import com.duco.exception.ClaimNotReadyForLettersException;
 import com.duco.exception.ClaimNotFoundException;
+import com.duco.exception.ClaimNotReadyForLettersException;
+import com.duco.exception.DuplicateLetterFilesException;
 import com.duco.service.ClaimService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -223,8 +224,23 @@ class ClaimControllerTest {
                 .thenThrow(new ClaimNotReadyForLettersException("Diagnosis is not verified."));
 
         mockMvc.perform(post("/api/claims/CLM-review/letters"))
-                .andExpect(status().isConflict());
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error").value("Diagnosis is not verified."))
+                .andExpect(jsonPath("$.missingRequiredFields").isArray());
 
         verify(claimService).generateLetters("CLM-review");
+    }
+
+    @Test
+    void returnsConflictWhenLetterFilesAlreadyExist() throws Exception {
+        when(claimService.generateLetters("CLM-duplicate"))
+                .thenThrow(new DuplicateLetterFilesException());
+
+        mockMvc.perform(post("/api/claims/CLM-duplicate/letters"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error")
+                        .value("Authorization letter documents already exist for this claim"));
+
+        verify(claimService).generateLetters("CLM-duplicate");
     }
 }

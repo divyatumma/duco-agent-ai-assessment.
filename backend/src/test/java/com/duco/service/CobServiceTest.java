@@ -16,8 +16,10 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 class CobServiceTest {
@@ -101,6 +103,15 @@ class CobServiceTest {
 
         assertTrue(decision.manualReviewRequired());
         assertTrue(decision.warnings().contains("Inactive policies were excluded from COB determination."));
+    }
+
+    @Test
+    void rejectsBlankPatientIdBeforeLoadingPolicies() {
+        FileDataRepository repository = mock(FileDataRepository.class);
+        CobService service = new CobService(repository);
+
+        assertThrows(IllegalArgumentException.class, () -> service.determine(" "));
+        verifyNoInteractions(repository);
     }
 
     private FileDataRepository repositoryWithRule(CobRules.PrimaryPlanRule primaryPlanRule) {

@@ -1,5 +1,19 @@
 # DuCO Agent Backend
 
+## COB determination
+
+Retrieve the coordination-of-benefits decision for a patient:
+
+```http
+GET /api/cob/{patientId}
+```
+
+The response uses the existing `CobResultResponse` shape: `patientId`,
+`primaryPlan`, `secondaryPlan`, `reason`, `warnings`, and `reviewRequired`.
+When policy data cannot determine payer order, the endpoint returns `200 OK`
+with `reviewRequired: true` and the reason/warnings; it does not invent an
+ordering. A blank patient ID returns `400 Bad Request`.
+
 ## Authorization letter drafts
 
 After analyzing a claim, use the claim ID returned by the analysis endpoint:
