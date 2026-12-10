@@ -1,0 +1,125 @@
+package com.duco.repository;
+
+import com.duco.model.CobRules;
+import com.duco.model.InsurancePolicy;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.core.io.DefaultResourceLoader;
+
+import java.io.IOException;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class FileDataRepositoryTest {
+
+    @TempDir
+    Path tempDirectory;
+
+    @Test
+    void mapsPolicyCsvRowsToInsurancePolicies() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies.csv");
+        Files.writeString(csvFile, """
+                policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit
+                plan-a,Insurer1,priya,primary,true,true,2025-01-01,2027-12-31,12000.00,0.2,100.00,50000.00
+                """);
+        FileDataRepository repository = repositoryFor(csvFile);
+
+        List<InsurancePolicy> policies = repository.findPolicies();
+
+        assertEquals(List.of(new InsurancePolicy(
+                "plan-a",
+                "Insurer1",
+                "priya",
+                "primary",
+                true,
+                true,
+                LocalDate.parse("2025-01-01"),
+                LocalDate.parse("2027-12-31"),
+                new BigDecimal("12000.00"),
+                new BigDecimal("0.2"),
+                new BigDecimal("100.00"),
+                new BigDecimal("50000.00")
+        )), policies);
+    }
+
+    @Test
+    void rejectsCoinsuranceRatesOutsideZeroToOne() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies.csv");
+        Files.writeString(csvFile, """
+                policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit
+                plan-a,Insurer1,priya,primary,true,true,2025-01-01,2027-12-31,12000,1.2,0,50000
+                """);
+        FileDataRepository repository = repositoryFor(csvFile);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                repository::findPolicies
+        );
+
+        assertTrue(exception.getMessage().contains("coinsuranceRate"));
+    }
+
+    @Test
+    void preservesMissingBenefitTermsAsUnknown() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies.csv");
+        Files.writeString(csvFile, """
+                policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit
+                plan-a,Insurer1,priya,primary,true,,,,,,,
+                """);
+
+        InsurancePolicy policy = repositoryFor(csvFile).findPolicies().get(0);
+
+        assertNull(policy.eligibilityVerified());
+        assertNull(policy.effectiveFrom());
+        assertNull(policy.effectiveTo());
+        assertNull(policy.deductibleRemaining());
+        assertNull(policy.coinsuranceRate());
+        assertNull(policy.copay());
+        assertNull(policy.remainingPlanLimit());
+    }
+
+    @Test
+    void loadsConfiguredCobRules() {
+        FileDataRepository repository = new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper(),
+                "classpath:data/policies.csv",
+                "classpath:data/coverage_rules.json"
+        );
+
+        assertEquals(
+                new CobRules(
+                        "subscriber",
+                        "dependent",
+                        CobRules.PrimaryPlanRule.SUBSCRIBER_PRIMARY,
+                        CobRules.SecondaryPaymentRule.COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE,
+                        CobRules.CostSharingRule.DEDUCTIBLE_THEN_COPAY_THEN_COINSURANCE,
+                        CobRules.CopayApplication.PER_PROCEDURE,
+                        2,
+                        RoundingMode.HALF_UP,
+                        Map.of()
+                ),
+                repository.loadCobRules()
+        );
+    }
+
+    private FileDataRepository repositoryFor(Path csvFile) {
+        return new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper(),
+                csvFile.toUri().toString(),
+                "classpath:data/coverage_rules.json"
+        );
+    }
+}

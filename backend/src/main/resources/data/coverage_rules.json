@@ -1,0 +1,11 @@
+{
+  "subscriberRole": "subscriber",
+  "dependentRole": "dependent",
+  "primaryPlanRule": "SUBSCRIBER_PRIMARY",
+  "secondaryPaymentRule": "COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE",
+  "costSharingRule": "DEDUCTIBLE_THEN_COPAY_THEN_COINSURANCE",
+  "copayApplication": "PER_PROCEDURE",
+  "roundingScale": 2,
+  "roundingMode": "HALF_UP",
+  "procedureCoverage": {}
+}

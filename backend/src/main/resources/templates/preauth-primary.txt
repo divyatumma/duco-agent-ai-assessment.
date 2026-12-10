@@ -1,0 +1,37 @@
+PRE-AUTHORIZATION REQUEST - DRAFT
+NOT AN APPROVAL OR GUARANTEE OF PAYMENT
+
+To: {{insurer}}
+Claim ID: {{claimId}}
+Payer role: Primary insurer
+
+Patient name: {{patientName}}
+Member ID: {{memberId}}
+Policy number: {{policyNumber}}
+Verified diagnosis: {{diagnosis}}
+Proposed procedure: {{procedureName}}
+Procedure codes: {{procedureCodes}}
+Provider: {{providerName}}
+Facility: {{facilityName}}
+Provider address: {{providerAddress}}
+Provider contact: {{providerContact}}
+Provider identifier: {{providerId}}
+
+Billed amount: {{billedAmount}}
+Requested pre-authorization amount: {{requestedAmount}}
+Calculated eligible expense: {{eligibleAmount}}
+Calculated primary payment estimate (not confirmed): {{primaryPaymentEstimate}}
+Confirmed primary insurer payment: {{primaryConfirmedPayment}}
+Supporting documents: {{supportingDocuments}}
+Authorization details: {{authorizationDetails}}
+Claim calculation status: {{calculationStatus}}
+
+Dear Claims Team,
+
+Please review the verified clinical information and supporting documents and advise
+whether the proposed procedure requires authorization and what additional information
+is needed. The cost figures above distinguish the billed and requested amounts from
+calculated estimates. No insurer payment or authorization has been confirmed.
+
+This is a draft for provider review and completion. It is not a claim submission,
+authorization, coverage determination, or promise of payment.

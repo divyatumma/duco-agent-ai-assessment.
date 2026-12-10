@@ -1,0 +1,3 @@
+duco:
+  storage:
+    results-dir: "${DUCO_RESULTS_DIRECTORY:./runtime-data/results}"
