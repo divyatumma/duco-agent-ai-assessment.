@@ -64,6 +64,34 @@ class ValidationServiceTest {
     }
 
     @Test
+    void flagsUnknownPolicyActiveStatus() {
+        AnalyzeClaimRequest claim = claim("100", "100", true, LocalDate.parse("2026-04-01"));
+        InsurancePolicy policy = new InsurancePolicy(
+                "plan-a",
+                "Insurer1",
+                "aarav",
+                "subscriber",
+                (Boolean) null,
+                true,
+                LocalDate.parse("2025-01-01"),
+                LocalDate.parse("2027-12-31"),
+                BigDecimal.ZERO,
+                new BigDecimal("0.2"),
+                BigDecimal.ZERO,
+                new BigDecimal("100000")
+        );
+
+        ValidationResult result = validationService.validateClaim(
+                claim,
+                decision(policy),
+                rules(Map.of("plan-a", Map.of("ACL", coverage(true, false, true))))
+        );
+
+        assertTrue(result.reviewRequired());
+        assertTrue(result.issues().stream().anyMatch(issue -> issue.contains("active status")));
+    }
+
+    @Test
     void flagsMissingPreAuthorizationRequirement() {
         AnalyzeClaimRequest claim = claim("100", "100", true, LocalDate.parse("2026-04-01"));
 

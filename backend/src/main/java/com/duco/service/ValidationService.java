@@ -189,8 +189,10 @@ public class ValidationService {
             CobRules rules,
             List<String> issues
     ) {
-        if (!policy.active()) {
+        if (Boolean.FALSE.equals(policy.active())) {
             issues.add("The " + planType + " policy is inactive.");
+        } else if (!Boolean.TRUE.equals(policy.active())) {
+            issues.add("The active status of the " + planType + " policy is unverified.");
         }
         if (policy.patientId() == null || !policy.patientId().equals(claim.patientId())) {
             issues.add("The " + planType + " policy does not belong to the claim patient.");

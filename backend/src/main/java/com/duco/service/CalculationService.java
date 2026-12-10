@@ -79,6 +79,21 @@ public class CalculationService {
                 billedAmount,
                 rules
         );
+        if (rules.assumptionLabel() != null && !rules.assumptionLabel().isBlank()) {
+            List<String> warnings = new ArrayList<>(calculation.warnings());
+            warnings.add(rules.assumptionLabel());
+            calculation = new CalculationResult(
+                    calculation.status(),
+                    calculation.reviewRequired(),
+                    calculation.billedAmount(),
+                    calculation.eligibleExpense(),
+                    calculation.primaryPlan(),
+                    calculation.secondaryPlan(),
+                    calculation.totalInsurerPayment(),
+                    calculation.outOfPocket(),
+                    warnings
+            );
+        }
         if (calculation.reviewRequired()) {
             return calculation;
         }
@@ -153,9 +168,13 @@ public class CalculationService {
                     rules
             );
         }
-        if (!secondaryPolicy.active()) {
+        if (Boolean.FALSE.equals(secondaryPolicy.active())) {
             return manualReview(billedAmount, primaryComputation.result(), unknown(secondaryPolicy),
                     "The COB decision supplied an inactive secondary policy.");
+        }
+        if (!Boolean.TRUE.equals(secondaryPolicy.active())) {
+            return manualReview(billedAmount, primaryComputation.result(), unknown(secondaryPolicy),
+                    "The secondary policy's active status is unverified.");
         }
         if (secondaryPolicy.patientId() == null
                 || !primaryPolicy.patientId().equals(secondaryPolicy.patientId())) {

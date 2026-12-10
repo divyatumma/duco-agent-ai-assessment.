@@ -1,5 +1,6 @@
 {
-  "subscriberRole": "subscriber",
+  "assumptionLabel": "MOCK ASSESSMENT ASSUMPTIONS — illustrative only; not real insurer policy terms or decisions.",
+  "subscriberRole": "primary",
   "dependentRole": "dependent",
   "primaryPlanRule": "SUBSCRIBER_PRIMARY",
   "secondaryPaymentRule": "COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE",
@@ -7,5 +8,58 @@
   "copayApplication": "PER_PROCEDURE",
   "roundingScale": 2,
   "roundingMode": "HALF_UP",
-  "procedureCoverage": {}
+  "procedureCoverage": {
+    "APP-GENERATED-PLAN-A": {
+      "29888": {
+        "covered": true,
+        "allowedAmount": 300000.00,
+        "preAuthorizationRequired": true,
+        "preAuthorizationApproved": false
+      },
+      "29881": {
+        "covered": true,
+        "allowedAmount": 80000.00,
+        "preAuthorizationRequired": true,
+        "preAuthorizationApproved": false
+      },
+      "97161": {
+        "covered": true,
+        "allowedAmount": 10000.00,
+        "preAuthorizationRequired": false,
+        "preAuthorizationApproved": null
+      },
+      "97110": {
+        "covered": true,
+        "allowedAmount": 15000.00,
+        "preAuthorizationRequired": false,
+        "preAuthorizationApproved": null
+      }
+    },
+    "APP-GENERATED-PLAN-B": {
+      "29888": {
+        "covered": true,
+        "allowedAmount": 320000.00,
+        "preAuthorizationRequired": true,
+        "preAuthorizationApproved": false
+      },
+      "29881": {
+        "covered": true,
+        "allowedAmount": 85000.00,
+        "preAuthorizationRequired": true,
+        "preAuthorizationApproved": false
+      },
+      "97161": {
+        "covered": true,
+        "allowedAmount": 11000.00,
+        "preAuthorizationRequired": false,
+        "preAuthorizationApproved": null
+      },
+      "97110": {
+        "covered": true,
+        "allowedAmount": 16000.00,
+        "preAuthorizationRequired": false,
+        "preAuthorizationApproved": null
+      }
+    }
+  }
 }

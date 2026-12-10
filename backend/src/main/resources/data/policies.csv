@@ -1,1 +1,5 @@
 policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit,memberId,policyNumber
+APP-GENERATED-PLAN-A,Insurer1,APP-GENERATED-PATIENT-PRIYA,primary,true,true,2026-01-01,2027-12-31,20000.00,0.20,0.00,500000.00,,
+APP-GENERATED-PLAN-A,Insurer1,APP-GENERATED-PATIENT-AARAV,dependent,true,true,2026-01-01,2027-12-31,20000.00,0.20,0.00,500000.00,,
+APP-GENERATED-PLAN-B,Insurer2,APP-GENERATED-PATIENT-AARAV,primary,true,true,2026-01-01,2027-12-31,10000.00,0.10,0.00,400000.00,,
+APP-GENERATED-PLAN-B,Insurer2,APP-GENERATED-PATIENT-PRIYA,dependent,true,true,2026-01-01,2027-12-31,10000.00,0.10,0.00,400000.00,,

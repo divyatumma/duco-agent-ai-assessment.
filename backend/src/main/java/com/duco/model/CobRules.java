@@ -13,8 +13,34 @@ public record CobRules(
         CopayApplication copayApplication,
         Integer roundingScale,
         RoundingMode roundingMode,
-        Map<String, Map<String, ProcedureCoverageRule>> procedureCoverage
+        Map<String, Map<String, ProcedureCoverageRule>> procedureCoverage,
+        String assumptionLabel
 ) {
+
+    public CobRules(
+            String subscriberRole,
+            String dependentRole,
+            PrimaryPlanRule primaryPlanRule,
+            SecondaryPaymentRule secondaryPaymentRule,
+            CostSharingRule costSharingRule,
+            CopayApplication copayApplication,
+            Integer roundingScale,
+            RoundingMode roundingMode,
+            Map<String, Map<String, ProcedureCoverageRule>> procedureCoverage
+    ) {
+        this(
+                subscriberRole,
+                dependentRole,
+                primaryPlanRule,
+                secondaryPaymentRule,
+                costSharingRule,
+                copayApplication,
+                roundingScale,
+                roundingMode,
+                procedureCoverage,
+                null
+        );
+    }
 
     public enum PrimaryPlanRule {
         SUBSCRIBER_PRIMARY,

@@ -19,6 +19,7 @@ import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -147,7 +148,8 @@ public class AuthorizationLetterService {
                 : "classpath:templates/preauth-secondary.txt";
         String content = letterService.renderTemplate(template, values);
         allMissingFields.addAll(missingFields);
-        String filename = claimId + "_" + sanitize(insurerName(policy)) + "_PreAuth.txt";
+        String suffix = isPreAuthorizationRequest(request) ? "PreAuth" : "ClaimReview";
+        String filename = claimId + "_" + sanitize(insurerName(policy)) + "_" + suffix + ".txt";
         String status = missingFields.isEmpty()
                 ? "DRAFT_READY_FOR_PROVIDER_REVIEW"
                 : NEEDS_INFORMATION;
@@ -172,7 +174,22 @@ public class AuthorizationLetterService {
             List<String> missing
     ) {
         Map<String, String> values = new java.util.LinkedHashMap<>();
+        boolean preAuthorizationRequest = isPreAuthorizationRequest(request);
         values.put("claimId", claimId);
+        values.put(
+                "documentTitle",
+                documentTitle(payerRole, preAuthorizationRequest)
+        );
+        values.put(
+                "requestAmountLabel",
+                preAuthorizationRequest
+                        ? payerRole.equals("Primary")
+                                ? "Requested pre-authorization amount"
+                                : "Requested coordination/pre-authorization amount"
+                        : payerRole.equals("Primary")
+                                ? "Claim amount submitted for review"
+                                : "Claim amount submitted for coordination review"
+        );
         values.put("insurer", safeText(insurerName(policy)));
         values.put("primaryInsurer", Optional.ofNullable(insurerName(primaryPolicy))
                 .orElse("Not applicable"));
@@ -232,10 +249,18 @@ public class AuthorizationLetterService {
             addMissing(missing, "procedureCodes");
             addMissing(missing, "procedureName");
         }
+        values.put("itemizedProcedures", itemizedProcedures(request, proceduresVerified, missing));
+        values.put(
+                "clinicalJustification",
+                clinicalJustification(request, proceduresVerified, missing)
+        );
 
         values.put("billedAmount", moneyValue(request.claimAmount(), "billedAmount", missing));
+        BigDecimal requestedAmount = request.requestedAmount() != null
+                ? request.requestedAmount()
+                : preAuthorizationRequest ? null : request.claimAmount();
         values.put("requestedAmount", moneyValue(
-                request.requestedAmount(),
+                requestedAmount,
                 "requestedAmount",
                 missing
         ));
@@ -288,20 +313,126 @@ public class AuthorizationLetterService {
                 missing
         ));
         values.put("supportingDocuments", supportingDocumentsValue(request, missing));
-        values.put(
-                "authorizationDetails",
-                "No authorization number has been issued; this document is a request draft."
-        );
+        values.put("authorizationStatus", authorizationStatus(calculation, preAuthorizationRequest));
+        values.put("claimReviewStatus", result.reviewRequired()
+                ? "MANUAL REVIEW REQUIRED"
+                : "Backend did not flag manual review; insurer approval is not confirmed");
         values.put(
                 "calculationStatus",
                 calculation == null || calculation.reviewRequired()
                         ? "REVIEW REQUIRED; estimates may be incomplete"
                         : "CALCULATED; insurer adjudication is not confirmed"
         );
+        values.put("requestInstruction", requestInstruction(payerRole, preAuthorizationRequest));
+        values.put(
+                "financialStatusDisclaimer",
+                preAuthorizationRequest
+                        ? "No insurer payment or authorization has been confirmed."
+                        : "No insurer coverage determination or payment has been confirmed."
+        );
         if (result.reviewRequired()) {
             addMissing(missing, "claimReview");
         }
         return values;
+    }
+
+    private boolean isPreAuthorizationRequest(AnalyzeClaimRequest request) {
+        return request.claimType() != null
+                && (request.claimType().toUpperCase(Locale.ROOT).contains("SURGERY")
+                || request.claimType().toUpperCase(Locale.ROOT).contains("PREAUTH"));
+    }
+
+    private String documentTitle(String payerRole, boolean preAuthorizationRequest) {
+        if (preAuthorizationRequest) {
+            return payerRole.equals("Primary")
+                    ? "PRE-AUTHORIZATION REQUEST - DRAFT"
+                    : "COORDINATION OF BENEFITS AND PRE-AUTHORIZATION REVIEW - DRAFT";
+        }
+        return payerRole.equals("Primary")
+                ? "CLAIM REVIEW REQUEST - DRAFT"
+                : "COORDINATION OF BENEFITS AND CLAIM REVIEW - DRAFT";
+    }
+
+    private String requestInstruction(String payerRole, boolean preAuthorizationRequest) {
+        if (preAuthorizationRequest && payerRole.equals("Primary")) {
+            return "Please review the verified clinical information and supporting documents "
+                    + "to determine whether the proposed procedure meets authorization requirements. "
+                    + "No authorization has been issued.";
+        }
+        if (preAuthorizationRequest) {
+            return "Please review this request under the applicable coordination-of-benefits "
+                    + "and pre-authorization rules. Primary adjudication is pending. No assumption "
+                    + "is made that the secondary insurer will pay the remaining balance.";
+        }
+        if (payerRole.equals("Primary")) {
+            return "Please review and adjudicate the submitted claim and supporting information. "
+                    + "No coverage determination or payment is implied.";
+        }
+        return "Please consider this claim under coordination-of-benefits rules after primary "
+                + "adjudication. Primary adjudication is pending; no secondary payment is assumed.";
+    }
+
+    private String clinicalJustification(
+            AnalyzeClaimRequest request,
+            boolean proceduresVerified,
+            List<String> missing
+    ) {
+        if (!Boolean.TRUE.equals(request.diagnosisVerified())
+                || !hasText(request.diagnosis())
+                || !proceduresVerified) {
+            return missingValue("clinicalJustification", null, missing);
+        }
+        String procedures = request.procedures().stream()
+                .map(AnalyzeClaimRequest.ProcedureRequest::description)
+                .map(AuthorizationLetterService::safeText)
+                .collect(Collectors.joining("; "));
+        return "Submitted diagnosis: " + safeText(request.diagnosis())
+                + ". Proposed procedures: " + procedures
+                + ". Please review the supporting clinical records to determine medical necessity.";
+    }
+
+    private String itemizedProcedures(
+            AnalyzeClaimRequest request,
+            boolean proceduresVerified,
+            List<String> missing
+    ) {
+        boolean documentsVerified = Boolean.TRUE.equals(request.supportingDocumentsVerified())
+                && request.supportingDocuments() != null
+                && request.supportingDocuments().stream().anyMatch(AuthorizationLetterService::hasText);
+        if (!proceduresVerified || !documentsVerified
+                || request.procedures().stream().anyMatch(procedure ->
+                        procedure.amount() == null || procedure.amount().signum() <= 0)) {
+            return missingValue("itemizedProcedures", null, missing);
+        }
+        return request.procedures().stream()
+                .map(procedure -> safeText(procedure.procedureCode())
+                        + " | " + safeText(procedure.description())
+                        + " | " + moneyValue(procedure.amount(), "itemizedProcedureAmount", missing))
+                .collect(Collectors.joining("; "));
+    }
+
+    private String authorizationStatus(
+            CalculationResult calculation,
+            boolean preAuthorizationRequest
+    ) {
+        if (!preAuthorizationRequest) {
+            return "Not applicable - this is a submitted-claim review draft; no coverage or payment decision is implied.";
+        }
+        if (calculation != null && calculation.warnings() != null) {
+            boolean pending = calculation.warnings().stream()
+                    .filter(AuthorizationLetterService::hasText)
+                    .map(warning -> warning.toLowerCase(Locale.ROOT))
+                    .anyMatch(warning -> warning.contains("pre-authorization")
+                            && (warning.contains("not confirmed")
+                            || warning.contains("not approved")
+                            || warning.contains("unverified")));
+            if (pending) {
+                return "PENDING - required pre-authorization is not approved; manual review is required. "
+                        + "No authorization number has been issued.";
+            }
+        }
+        return "PENDING - pre-authorization approval has not been confirmed; no authorization "
+                + "number has been issued. This document is a request draft.";
     }
 
     private String verifiedProviderValue(

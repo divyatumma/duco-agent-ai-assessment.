@@ -15,7 +15,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -89,6 +88,45 @@ class FileDataRepositoryTest {
         assertNull(policy.coinsuranceRate());
         assertNull(policy.copay());
         assertNull(policy.remainingPlanLimit());
+    }
+
+    @Test
+    void preservesMissingActiveStatusAsUnknown() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies.csv");
+        Files.writeString(csvFile, """
+                policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit,memberId,policyNumber
+                app-plan-a,Insurer1,app-patient-priya,primary,,,,,,,,,,
+                """);
+
+        InsurancePolicy policy = repositoryFor(csvFile).findPolicies().get(0);
+
+        assertNull(policy.active());
+    }
+
+    @Test
+    void loadsMockBenefitTermsForAllAssessmentMembershipsWithoutInventedIdentifiers() {
+        FileDataRepository repository = new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper().findAndRegisterModules(),
+                "classpath:data/policies.csv",
+                "classpath:data/coverage_rules.json"
+        );
+
+        List<InsurancePolicy> policies = repository.findPolicies();
+
+        assertEquals(4, policies.size());
+        for (InsurancePolicy policy : policies) {
+            assertEquals(Boolean.TRUE, policy.active());
+            assertEquals(Boolean.TRUE, policy.eligibilityVerified());
+            assertNotNull(policy.effectiveFrom());
+            assertNotNull(policy.effectiveTo());
+            assertNotNull(policy.deductibleRemaining());
+            assertNotNull(policy.coinsuranceRate());
+            assertNotNull(policy.copay());
+            assertNotNull(policy.remainingPlanLimit());
+            assertNull(policy.memberId());
+            assertNull(policy.policyNumber());
+        }
     }
 
     @Test
@@ -166,6 +204,31 @@ class FileDataRepositoryTest {
     }
 
     @Test
+    void requiresCobRulesToLabelMockAssumptions() throws IOException {
+        Path rulesFile = tempDirectory.resolve("rules-without-assumption-label.json");
+        Files.writeString(rulesFile, """
+                {
+                  "subscriberRole": "primary",
+                  "dependentRole": "dependent",
+                  "primaryPlanRule": "SUBSCRIBER_PRIMARY",
+                  "secondaryPaymentRule": "COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE",
+                  "costSharingRule": "DEDUCTIBLE_THEN_COPAY_THEN_COINSURANCE",
+                  "copayApplication": "PER_PROCEDURE",
+                  "roundingScale": 2,
+                  "roundingMode": "HALF_UP",
+                  "procedureCoverage": {}
+                }
+                """);
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> repositoryForRules(rulesFile).loadCobRules()
+        );
+
+        assertTrue(exception.getMessage().contains("assumptionLabel"));
+    }
+
+    @Test
     void loadsConfiguredCobRules() {
         FileDataRepository repository = new FileDataRepository(
                 new DefaultResourceLoader(),
@@ -174,20 +237,33 @@ class FileDataRepositoryTest {
                 "classpath:data/coverage_rules.json"
         );
 
+        CobRules rules = repository.loadCobRules();
+
+        assertEquals("primary", rules.subscriberRole());
+        assertEquals("dependent", rules.dependentRole());
+        assertEquals(CobRules.PrimaryPlanRule.SUBSCRIBER_PRIMARY, rules.primaryPlanRule());
         assertEquals(
-                new CobRules(
-                        "subscriber",
-                        "dependent",
-                        CobRules.PrimaryPlanRule.SUBSCRIBER_PRIMARY,
-                        CobRules.SecondaryPaymentRule.COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE,
-                        CobRules.CostSharingRule.DEDUCTIBLE_THEN_COPAY_THEN_COINSURANCE,
-                        CobRules.CopayApplication.PER_PROCEDURE,
-                        2,
-                        RoundingMode.HALF_UP,
-                        Map.of()
-                ),
-                repository.loadCobRules()
+                CobRules.SecondaryPaymentRule.COST_SHARE_ON_REMAINING_ELIGIBLE_EXPENSE,
+                rules.secondaryPaymentRule()
         );
+        assertEquals(
+                CobRules.CostSharingRule.DEDUCTIBLE_THEN_COPAY_THEN_COINSURANCE,
+                rules.costSharingRule()
+        );
+        assertEquals(CobRules.CopayApplication.PER_PROCEDURE, rules.copayApplication());
+        assertEquals(2, rules.roundingScale());
+        assertEquals(RoundingMode.HALF_UP, rules.roundingMode());
+        assertTrue(rules.assumptionLabel().contains("MOCK ASSESSMENT ASSUMPTIONS"));
+        assertEquals(4, rules.procedureCoverage().get("APP-GENERATED-PLAN-A").size());
+        assertEquals(
+                new BigDecimal("300000.00"),
+                rules.procedureCoverage().get("APP-GENERATED-PLAN-A")
+                        .get("29888").allowedAmount()
+        );
+        assertTrue(rules.procedureCoverage().get("APP-GENERATED-PLAN-B")
+                .get("29888").preAuthorizationRequired());
+        assertEquals(Boolean.FALSE, rules.procedureCoverage().get("APP-GENERATED-PLAN-B")
+                .get("29888").preAuthorizationApproved());
     }
 
     private FileDataRepository repositoryFor(Path csvFile) {

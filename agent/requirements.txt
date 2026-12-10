@@ -1,0 +1,6 @@
+requests
+langgraph>=1.0,<2.0
+streamlit>=1.40,<2.0
+pypdf>=5.0,<7.0
+Pillow>=10.0,<13.0
+pytesseract>=0.3.10,<0.4.0

@@ -57,10 +57,15 @@ public class CobService {
             return manualReview("No policy records were found for patient '" + patientId + "'.", List.of());
         }
 
-        List<InsurancePolicy> activePolicies = patientPolicies.stream()
-                .filter(InsurancePolicy::active)
-                .toList();
         List<String> warnings = new ArrayList<>();
+        if (patientPolicies.stream().anyMatch(policy -> policy.active() == null)) {
+            warnings.add("Active status is missing or unverified for one or more policies.");
+            return manualReview("Coverage status is not confirmed for all policy records.", warnings);
+        }
+
+        List<InsurancePolicy> activePolicies = patientPolicies.stream()
+                .filter(policy -> Boolean.TRUE.equals(policy.active()))
+                .toList();
         if (activePolicies.size() < patientPolicies.size()) {
             warnings.add("Inactive policies were excluded from COB determination.");
         }
@@ -118,7 +123,10 @@ public class CobService {
         InsurancePolicy primaryPolicy = subscriberIsPrimary ? subscriberPolicy : dependentPolicy;
         InsurancePolicy secondaryPolicy = subscriberIsPrimary ? dependentPolicy : subscriberPolicy;
         String primaryRole = subscriberIsPrimary ? rules.subscriberRole() : rules.dependentRole();
-        String reason = "Configured rule " + rules.primaryPlanRule()
+        String assumptionLabel = rules.assumptionLabel() == null || rules.assumptionLabel().isBlank()
+                ? ""
+                : rules.assumptionLabel().trim() + " ";
+        String reason = assumptionLabel + "Configured rule " + rules.primaryPlanRule()
                 + " identifies policy '" + primaryPolicy.policyId()
                 + "' as primary because the patient is enrolled as the " + primaryRole + ".";
 

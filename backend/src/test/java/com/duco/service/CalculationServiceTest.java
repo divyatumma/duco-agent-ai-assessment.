@@ -71,6 +71,25 @@ class CalculationServiceTest {
     }
 
     @Test
+    void doesNotCalculatePaymentsWhenPrimaryBenefitTermsAreMissing() {
+        InsurancePolicy primary = policy("plan-a", "primary", null, null, null, null);
+        CalculationService service = service(rules(
+                coverage(true, "450000", false, null),
+                null
+        ));
+
+        CalculationResult result = service.calculate(
+                claim("450000", procedure("ACL", "ACL reconstruction", "450000")),
+                decision(primary, null)
+        );
+
+        assertEquals(CalculationResult.Status.MANUAL_REVIEW_REQUIRED, result.status());
+        assertNull(result.primaryPlan().insurerPayment());
+        assertNull(result.totalInsurerPayment());
+        assertNull(result.outOfPocket());
+    }
+
+    @Test
     void requiresManualReviewWhenPrimaryEligibilityIsUnverified() {
         InsurancePolicy primary = new InsurancePolicy(
                 "plan-a", "Insurer1", "aarav", "primary", true,
@@ -144,6 +163,35 @@ class CalculationServiceTest {
 
         assertEquals(new BigDecimal("200000.00"), result.primaryPlan().insurerPayment());
         assertEquals(new BigDecimal("250000.00"), result.outOfPocket());
+    }
+
+    @Test
+    void capsSecondaryPaymentAtItsRemainingPlanLimitWithoutDoubleCounting() {
+        InsurancePolicy primary = policy("plan-a", "primary", "0", "0.50", "0", "1000");
+        InsurancePolicy secondary = policy("plan-b", "dependent", "0", "0.10", "0", "100");
+        CalculationService service = service(rules(
+                coverage(true, "1000", false, null),
+                coverage(true, "1000", false, null)
+        ));
+
+        CalculationResult result = service.calculate(
+                claim("1000", procedure("ACL", "Test procedure", "1000")),
+                decision(primary, secondary)
+        );
+
+        assertEquals(CalculationResult.Status.COMPLETE, result.status());
+        assertEquals(new BigDecimal("500.00"), result.primaryPlan().insurerPayment());
+        assertEquals(new BigDecimal("100.00"), result.secondaryPlan().insurerPayment());
+        assertEquals(new BigDecimal("600.00"), result.totalInsurerPayment());
+        assertEquals(new BigDecimal("400.00"), result.outOfPocket());
+        assertEquals(
+                result.totalInsurerPayment(),
+                result.primaryPlan().insurerPayment().add(result.secondaryPlan().insurerPayment())
+        );
+        assertEquals(
+                result.billedAmount(),
+                result.totalInsurerPayment().add(result.outOfPocket())
+        );
     }
 
     @Test
@@ -235,10 +283,136 @@ class CalculationServiceTest {
         assertNull(result.outOfPocket());
     }
 
+    @Test
+    void configuredMockRulesCalculateVerifiedPtWithoutExceedingClaimTotal() {
+        FileDataRepository repository = assessmentRepository();
+        List<InsurancePolicy> policies = repository.findPolicies();
+        CobDecision decision = new CobService(repository).determinePrimaryPlan(
+                "APP-GENERATED-PATIENT-PRIYA",
+                policies
+        );
+        AnalyzeClaimRequest ptClaim = new AnalyzeClaimRequest(
+                "APP-GENERATED-PATIENT-PRIYA",
+                "Priya",
+                true,
+                "PHYSICAL_THERAPY",
+                "Chronic back pain",
+                true,
+                LocalDate.parse("2026-12-15"),
+                new BigDecimal("30000.00"),
+                null,
+                List.of(
+                        procedure("97161", "Verified PT evaluation", "10000.00"),
+                        procedure("97110", "Verified therapeutic exercise", "20000.00")
+                ),
+                null,
+                null,
+                false
+        );
+
+        CalculationResult result = new CalculationService(repository, new ValidationService())
+                .calculate(ptClaim, decision);
+
+        assertEquals(CalculationResult.Status.COMPLETE, result.status());
+        assertFalse(result.reviewRequired());
+        assertEquals("APP-GENERATED-PLAN-A", result.primaryPlan().policyId());
+        assertEquals("APP-GENERATED-PLAN-B", result.secondaryPlan().policyId());
+        assertEquals(new BigDecimal("26000.00"), result.eligibleExpense());
+        assertEquals(new BigDecimal("4000.00"), result.primaryPlan().insurerPayment());
+        assertEquals(new BigDecimal("10800.00"), result.secondaryPlan().insurerPayment());
+        assertEquals(new BigDecimal("14800.00"), result.totalInsurerPayment());
+        assertEquals(new BigDecimal("15200.00"), result.outOfPocket());
+        assertEquals(
+                result.totalInsurerPayment(),
+                result.primaryPlan().insurerPayment().add(result.secondaryPlan().insurerPayment())
+        );
+        assertTrue(result.totalInsurerPayment().compareTo(result.eligibleExpense()) <= 0);
+        assertEquals(
+                result.billedAmount(),
+                result.totalInsurerPayment().add(result.outOfPocket())
+        );
+        assertTrue(result.warnings().stream()
+                .anyMatch(warning -> warning.contains("MOCK ASSESSMENT ASSUMPTIONS")));
+    }
+
+    @Test
+    void unsupportedProcedureCodeRequiresManualReviewWithoutPaymentValues() {
+        FileDataRepository repository = assessmentRepository();
+        CobDecision decision = new CobService(repository).determinePrimaryPlan(
+                "APP-GENERATED-PATIENT-AARAV",
+                repository.findPolicies()
+        );
+        AnalyzeClaimRequest claim = assessmentClaim(
+                "APP-GENERATED-PATIENT-AARAV",
+                "Aarav",
+                "1000",
+                procedure("99999", "Unlisted test procedure", "1000")
+        );
+
+        CalculationResult result = new CalculationService(repository, new ValidationService())
+                .calculate(claim, decision);
+
+        assertEquals(CalculationResult.Status.MANUAL_REVIEW_REQUIRED, result.status());
+        assertTrue(result.reviewRequired());
+        assertNull(result.eligibleExpense());
+        assertNull(result.totalInsurerPayment());
+        assertNull(result.outOfPocket());
+        assertTrue(result.warnings().stream()
+                .anyMatch(warning -> warning.contains("Coverage status is missing")));
+    }
+
+    @Test
+    void configuredSurgeryRulesKeepProspectiveClaimUnpaidUntilAuthorization() {
+        FileDataRepository repository = assessmentRepository();
+        List<InsurancePolicy> policies = repository.findPolicies();
+        CobDecision decision = new CobService(repository).determinePrimaryPlan(
+                "APP-GENERATED-PATIENT-AARAV",
+                policies
+        );
+        AnalyzeClaimRequest surgeryClaim = new AnalyzeClaimRequest(
+                "APP-GENERATED-PATIENT-AARAV",
+                "Aarav",
+                true,
+                "SURGERY_PREAUTHORIZATION",
+                "Complete ACL tear and medial meniscus tear",
+                true,
+                LocalDate.parse("2026-12-20"),
+                new BigDecimal("450000.00"),
+                null,
+                List.of(
+                        procedure("29888", "ACL reconstruction", "350000.00"),
+                        procedure("29881", "Meniscus procedure", "100000.00")
+                ),
+                null,
+                null,
+                false
+        );
+
+        CalculationResult result = new CalculationService(repository, new ValidationService())
+                .calculate(surgeryClaim, decision);
+
+        assertEquals(CalculationResult.Status.MANUAL_REVIEW_REQUIRED, result.status());
+        assertTrue(result.reviewRequired());
+        assertNull(result.eligibleExpense());
+        assertNull(result.totalInsurerPayment());
+        assertNull(result.outOfPocket());
+        assertTrue(result.warnings().stream()
+                .anyMatch(warning -> warning.contains("pre-authorization")));
+    }
+
     private CalculationService service(CobRules rules) {
         FileDataRepository repository = mock(FileDataRepository.class);
         when(repository.loadCobRules()).thenReturn(rules);
         return new CalculationService(repository, new ValidationService());
+    }
+
+    private FileDataRepository assessmentRepository() {
+        return new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper().findAndRegisterModules(),
+                "classpath:data/policies.csv",
+                "classpath:data/coverage_rules.json"
+        );
     }
 
     private AnalyzeClaimRequest claim(String billedAmount, AnalyzeClaimRequest.ProcedureRequest... procedures) {
@@ -251,6 +425,29 @@ class CalculationServiceTest {
                 LocalDate.parse("2026-04-01"),
                 new BigDecimal(billedAmount),
                 List.of(procedures)
+        );
+    }
+
+    private AnalyzeClaimRequest assessmentClaim(
+            String patientId,
+            String patientName,
+            String billedAmount,
+            AnalyzeClaimRequest.ProcedureRequest... procedures
+    ) {
+        return new AnalyzeClaimRequest(
+                patientId,
+                patientName,
+                true,
+                "MOCK_TEST",
+                "Verified test diagnosis",
+                true,
+                LocalDate.parse("2026-12-20"),
+                new BigDecimal(billedAmount),
+                null,
+                List.of(procedures),
+                null,
+                List.of(),
+                false
         );
     }
 

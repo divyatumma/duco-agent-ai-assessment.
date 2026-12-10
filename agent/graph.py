@@ -1,0 +1,592 @@
+import argparse
+import json
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from api_client import DuCOApiClient
+
+
+class AgentState(TypedDict, total=False):
+    claim_request: dict[str, Any]
+    patient_id: str
+    policies: dict[str, Any]
+    cob: dict[str, Any]
+    claim_analysis: dict[str, Any]
+    claim_id: str
+    claim_result: dict[str, Any]
+    letter_drafts: dict[str, Any] | None
+    letter_generation_skipped: bool
+    review_required: bool
+    manual_review_required: bool
+    warnings: list[str]
+    errors: dict[str, str]
+    error: str
+    final_result: dict[str, Any]
+
+
+client = DuCOApiClient()
+
+
+def _warning_update(
+    state: AgentState,
+    message: str,
+    requires_review: bool = False,
+) -> dict[str, Any]:
+    warnings = list(state.get("warnings", []))
+    if message not in warnings:
+        warnings.append(message)
+
+    review_required = (
+        state.get("review_required", False)
+        or state.get("manual_review_required", False)
+        or requires_review
+    )
+    return {
+        "warnings": warnings,
+        "review_required": review_required,
+        "manual_review_required": review_required,
+    }
+
+
+def _error_update(state: AgentState, step: str, message: str) -> dict[str, Any]:
+    errors = dict(state.get("errors", {}))
+    errors[step] = message
+    return {
+        **_warning_update(state, f"{step}: {message}", requires_review=True),
+        "errors": errors,
+        "error": message,
+    }
+
+
+def _append_response_messages(
+    state: AgentState,
+    response: Mapping[str, Any],
+    field: str,
+) -> dict[str, Any]:
+    messages = response.get(field)
+    if not isinstance(messages, list):
+        return {}
+
+    warnings = list(state.get("warnings", []))
+    for message in messages:
+        if isinstance(message, str) and message and message not in warnings:
+            warnings.append(message)
+    return {"warnings": warnings}
+
+
+def input_node(state: AgentState) -> dict[str, Any]:
+    claim_request = state.get("claim_request")
+    if not isinstance(claim_request, Mapping):
+        return _error_update(
+            state,
+            "input",
+            "claim_request must be a JSON object matching the backend claim request.",
+        )
+
+    patient_id = claim_request.get("patientId")
+    if not isinstance(patient_id, str) or not patient_id.strip():
+        return _error_update(
+            state,
+            "input",
+            "claim_request.patientId is required and must not be blank.",
+        )
+    if state.get("patient_id") is not None and state["patient_id"] != patient_id:
+        return _error_update(
+            state,
+            "input",
+            "patient_id must match claim_request.patientId.",
+        )
+
+    return {
+        "claim_request": dict(claim_request),
+        "patient_id": patient_id,
+    }
+
+
+def policy_node(state: AgentState) -> dict[str, Any]:
+    """Retrieve policy records for the claim's patient."""
+    if state.get("error"):
+        return {}
+
+    patient_id = state.get("patient_id")
+    if not isinstance(patient_id, str) or not patient_id.strip():
+        return _error_update(state, "policy_retrieval", "A valid patient ID is required.")
+
+    try:
+        response = client.get_policies(patient_id)
+    except RuntimeError as exc:
+        return _error_update(state, "policy_retrieval", str(exc))
+
+    if not isinstance(response, Mapping):
+        return _error_update(
+            state,
+            "policy_retrieval",
+            "The policy endpoint returned a non-object response.",
+        )
+    policies = dict(response)
+    if policies.get("patientId") != patient_id:
+        return {
+            "policies": policies,
+            **_error_update(
+                state,
+                "policy_retrieval",
+                "The policy response patientId does not match the claim patientId.",
+            ),
+        }
+    if not isinstance(policies.get("policies"), list):
+        return {
+            "policies": policies,
+            **_error_update(
+                state,
+                "policy_retrieval",
+                "The policy response is missing its policies array.",
+            ),
+        }
+    return {"policies": policies}
+
+
+def cob_node(state: AgentState) -> dict[str, Any]:
+    """Retrieve the backend COB decision without deriving payer order locally."""
+    if state.get("error"):
+        return {}
+
+    patient_id = state.get("patient_id")
+    if not isinstance(patient_id, str) or not patient_id.strip():
+        return _error_update(state, "cob_retrieval", "A valid patient ID is required.")
+
+    try:
+        response = client.get_cob(patient_id)
+    except RuntimeError as exc:
+        return _error_update(state, "cob_retrieval", str(exc))
+
+    if not isinstance(response, Mapping):
+        return _error_update(
+            state,
+            "cob_retrieval",
+            "The COB endpoint returned a non-object response.",
+        )
+    cob = dict(response)
+    if cob.get("patientId") != patient_id:
+        return {
+            "cob": cob,
+            **_error_update(
+                state,
+                "cob_retrieval",
+                "The COB response patientId does not match the claim patientId.",
+            ),
+        }
+
+    review_flag = cob.get("reviewRequired")
+    if not isinstance(review_flag, bool):
+        return {
+            "cob": cob,
+            **_error_update(
+                state,
+                "cob_retrieval",
+                "The COB response is missing a boolean reviewRequired value.",
+            ),
+        }
+
+    updates: dict[str, Any] = {
+        "cob": cob,
+        **_append_response_messages(state, cob, "warnings"),
+    }
+    review_required = state.get("review_required", False) or review_flag
+    updates.update({
+        "review_required": review_required,
+        "manual_review_required": review_required,
+    })
+    if review_flag:
+        reason = cob.get("reason")
+        message = "The backend requires manual review for COB."
+        if isinstance(reason, str) and reason:
+            message = f"{message} {reason}"
+        updates.update(_warning_update(
+            {**state, **updates},
+            message,
+            requires_review=True,
+        ))
+    return updates
+
+
+def claim_analysis_node(state: AgentState) -> dict[str, Any]:
+    """Submit the caller's claim request to the backend without local calculation."""
+    if state.get("error"):
+        return {}
+
+    claim_request = state.get("claim_request")
+    if not isinstance(claim_request, Mapping):
+        return _error_update(
+            state,
+            "claim_analysis",
+            "The claim request is unavailable.",
+        )
+
+    try:
+        response = client.analyze_claim(claim_request)
+    except RuntimeError as exc:
+        return _error_update(state, "claim_analysis", str(exc))
+
+    if not isinstance(response, Mapping):
+        return _error_update(
+            state,
+            "claim_analysis",
+            "The claim-analysis endpoint returned a non-object response.",
+        )
+    analysis = dict(response)
+    if analysis.get("patientId") != state.get("patient_id"):
+        return {
+            "claim_analysis": analysis,
+            **_error_update(
+                state,
+                "claim_analysis",
+                "The claim-analysis response patientId does not match the request.",
+            ),
+        }
+
+    claim_id = analysis.get("claimId")
+    if not isinstance(claim_id, str) or not claim_id.strip():
+        return {
+            "claim_analysis": analysis,
+            **_error_update(
+                state,
+                "claim_id",
+                "The claim-analysis response did not contain a valid claimId.",
+            ),
+        }
+
+    updates: dict[str, Any] = {
+        "claim_analysis": analysis,
+        "claim_id": claim_id,
+        **_append_response_messages(state, analysis, "explanations"),
+    }
+    review_flag = analysis.get("reviewRequired")
+    if not isinstance(review_flag, bool):
+        updates.update(_warning_update(
+            {**state, **updates},
+            "The claim-analysis response omitted a boolean reviewRequired value; manual review is assumed.",
+            requires_review=True,
+        ))
+    else:
+        review_required = state.get("review_required", False) or review_flag
+        updates.update({
+            "review_required": review_required,
+            "manual_review_required": review_required,
+        })
+    if analysis.get("status") == "REVIEW_REQUIRED":
+        updates.update(_warning_update(
+            {**state, **updates},
+            "The backend marked the claim analysis as requiring review.",
+            requires_review=True,
+        ))
+    return updates
+
+
+def claim_result_node(state: AgentState) -> dict[str, Any]:
+    """Fetch the persisted result using the exact claim ID returned by analysis."""
+    if state.get("error"):
+        return {}
+
+    claim_id = state.get("claim_id")
+    if not isinstance(claim_id, str) or not claim_id.strip():
+        return _error_update(state, "claim_id", "A valid claim ID is required to fetch the result.")
+
+    try:
+        response = client.get_claim_result(claim_id)
+    except RuntimeError as exc:
+        return _error_update(state, "claim_result", str(exc))
+
+    if not isinstance(response, Mapping):
+        return _error_update(
+            state,
+            "claim_result",
+            "The claim-result endpoint returned a non-object response.",
+        )
+    result = dict(response)
+    if result.get("claimId") != claim_id:
+        return {
+            "claim_result": result,
+            **_error_update(
+                state,
+                "claim_result",
+                "The persisted result claimId does not match the claim ID returned by analysis.",
+            ),
+        }
+    if result.get("patientId") != state.get("patient_id"):
+        return {
+            "claim_result": result,
+            **_error_update(
+                state,
+                "claim_result",
+                "The persisted result patientId does not match the claim request.",
+            ),
+        }
+
+    updates: dict[str, Any] = {
+        "claim_result": result,
+        **_append_response_messages(state, result, "explanations"),
+    }
+    review_flag = result.get("reviewRequired")
+    if not isinstance(review_flag, bool):
+        updates.update(_warning_update(
+            {**state, **updates},
+            "The persisted result omitted a boolean reviewRequired value; manual review is assumed.",
+            requires_review=True,
+        ))
+    else:
+        review_required = state.get("review_required", False) or review_flag
+        updates.update({
+            "review_required": review_required,
+            "manual_review_required": review_required,
+        })
+    if result.get("status") == "REVIEW_REQUIRED":
+        updates.update(_warning_update(
+            {**state, **updates},
+            "The persisted claim result requires manual review.",
+            requires_review=True,
+        ))
+    return updates
+
+
+def letter_node(state: AgentState) -> dict[str, Any]:
+    """Request backend drafts only when the COB response identifies both payers."""
+    cob = state.get("cob")
+    if not isinstance(cob, Mapping) or cob.get("reviewRequired") is not False:
+        updates = _warning_update(
+            state,
+            "Letter generation was skipped because COB does not confirm payer order.",
+            requires_review=True,
+        )
+        return {
+            **updates,
+            "letter_drafts": None,
+            "letter_generation_skipped": True,
+        }
+
+    primary = cob.get("primaryPlan")
+    secondary = cob.get("secondaryPlan")
+    if not _has_insurer(primary) or not _has_insurer(secondary):
+        updates = _warning_update(
+            state,
+            "Letter generation was skipped because the COB response does not identify both insurers.",
+            requires_review=True,
+        )
+        return {
+            **updates,
+            "letter_drafts": None,
+            "letter_generation_skipped": True,
+        }
+
+    claim_id = state.get("claim_id")
+    if not isinstance(claim_id, str) or not claim_id.strip():
+        return _error_update(state, "claim_id", "A valid claim ID is required to generate letters.")
+
+    try:
+        response = client.generate_letters(claim_id)
+    except RuntimeError as exc:
+        return _error_update(state, "letter_generation", str(exc))
+
+    if not isinstance(response, Mapping):
+        return _error_update(
+            state,
+            "letter_generation",
+            "The letter endpoint returned a non-object response.",
+        )
+    drafts = dict(response)
+    if drafts.get("claimId") != claim_id:
+        return {
+            "letter_drafts": drafts,
+            **_error_update(
+                state,
+                "letter_generation",
+                "The letter response claimId does not match the analyzed claim ID.",
+            ),
+        }
+
+    updates: dict[str, Any] = {"letter_drafts": drafts}
+    ready = drafts.get("readyForSubmission")
+    missing_fields = drafts.get("missingRequiredFields")
+    if not isinstance(ready, bool):
+        updates.update(_warning_update(
+            {**state, **updates},
+            "The letter response omitted a boolean readyForSubmission value.",
+            requires_review=True,
+        ))
+    elif not ready or (isinstance(missing_fields, list) and missing_fields):
+        message = "The backend returned letter drafts that are not ready for submission."
+        if isinstance(missing_fields, list) and missing_fields:
+            message = f"{message} Missing fields: {', '.join(map(str, missing_fields))}."
+        updates.update(_warning_update(
+            {**state, **updates},
+            message,
+            requires_review=True,
+        ))
+    return updates
+
+
+def _has_insurer(policy: Any) -> bool:
+    return (
+        isinstance(policy, Mapping)
+        and isinstance(policy.get("insurer"), str)
+        and bool(policy["insurer"].strip())
+    )
+
+
+def _after_input(state: AgentState) -> str:
+    return "policy" if state.get("patient_id") and not state.get("errors") else "finalize"
+
+
+def _after_policy(state: AgentState) -> str:
+    return (
+        "cob"
+        if "policies" in state and "policy_retrieval" not in state.get("errors", {})
+        else "finalize"
+    )
+
+
+def _after_cob(state: AgentState) -> str:
+    return (
+        "claim_analysis"
+        if "cob" in state and "cob_retrieval" not in state.get("errors", {})
+        else "finalize"
+    )
+
+
+def _after_claim_analysis(state: AgentState) -> str:
+    return (
+        "claim_result"
+        if "claim_id" in state
+        and "claim_analysis" not in state.get("errors", {})
+        and "claim_id" not in state.get("errors", {})
+        else "finalize"
+    )
+
+
+def _after_claim_result(state: AgentState) -> str:
+    return (
+        "letters"
+        if "claim_result" in state and "claim_result" not in state.get("errors", {})
+        else "finalize"
+    )
+
+
+def _financial_calculations(state: AgentState) -> dict[str, Any] | None:
+    source = state.get("claim_result")
+    source_name = "claim_result"
+    if not isinstance(source, Mapping):
+        source = state.get("claim_analysis")
+        source_name = "claim_analysis"
+    if not isinstance(source, Mapping):
+        return None
+
+    return {
+        "source": source_name,
+        "billedAmount": source.get("billedAmount"),
+        "primaryPayment": source.get("primaryPayment"),
+        "secondaryPayment": source.get("secondaryPayment"),
+        "patientResponsibility": source.get("patientResponsibility"),
+    }
+
+
+def finalize_node(state: AgentState) -> dict[str, Any]:
+    errors = dict(state.get("errors", {}))
+    warnings = list(state.get("warnings", []))
+    manual_review_required = (
+        state.get("manual_review_required", False)
+        or state.get("review_required", False)
+        or bool(errors)
+    )
+    final_result = {
+        "patient_id": state.get("patient_id"),
+        "policy_information": state.get("policies"),
+        "cob_findings": state.get("cob"),
+        "claim_analysis": state.get("claim_analysis"),
+        "claim_id": state.get("claim_id"),
+        "claim_result": state.get("claim_result"),
+        "financial_calculations": _financial_calculations(state),
+        "letter_drafts": state.get("letter_drafts"),
+        "letter_generation_skipped": state.get("letter_generation_skipped", False),
+        "warnings": warnings,
+        "errors": errors,
+        "manual_review_required": manual_review_required,
+    }
+    return {
+        "manual_review_required": manual_review_required,
+        "final_result": final_result,
+    }
+
+
+def build_graph():
+    graph = StateGraph(AgentState)
+
+    graph.add_node("validate_input", input_node)
+    graph.add_node("policy", policy_node)
+    graph.add_node("cob", cob_node)
+    graph.add_node("claim_analysis", claim_analysis_node)
+    graph.add_node("claim_result", claim_result_node)
+    graph.add_node("letters", letter_node)
+    graph.add_node("finalize", finalize_node)
+
+    graph.add_edge(START, "validate_input")
+    graph.add_conditional_edges(
+        "validate_input",
+        _after_input,
+        {"policy": "policy", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "policy",
+        _after_policy,
+        {"cob": "cob", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "cob",
+        _after_cob,
+        {"claim_analysis": "claim_analysis", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "claim_analysis",
+        _after_claim_analysis,
+        {"claim_result": "claim_result", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "claim_result",
+        _after_claim_result,
+        {"letters": "letters", "finalize": "finalize"},
+    )
+    graph.add_edge("letters", "finalize")
+    graph.add_edge("finalize", END)
+    return graph.compile()
+
+
+def run_workflow(claim_request: Any) -> dict[str, Any]:
+    state = build_graph().invoke({"claim_request": claim_request})
+    return state["final_result"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description="Run the DuCO workflow using a JSON claim request."
+    )
+    parser.add_argument(
+        "claim_request",
+        type=Path,
+        help="Path to a JSON object matching the backend AnalyzeClaimRequest.",
+    )
+    args = parser.parse_args()
+
+    try:
+        with args.claim_request.open(encoding="utf-8") as request_file:
+            claim_request = json.load(request_file)
+    except (OSError, json.JSONDecodeError) as exc:
+        parser.error(f"Could not read claim request JSON: {exc}")
+
+    result = run_workflow(claim_request)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 1 if result["errors"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

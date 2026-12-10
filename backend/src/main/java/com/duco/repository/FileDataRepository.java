@@ -123,8 +123,12 @@ public class FileDataRepository {
                 || rules.subscriberRole().isBlank()
                 || rules.dependentRole() == null
                 || rules.dependentRole().isBlank()
-                || rules.primaryPlanRule() == null) {
-            throw new IllegalStateException("COB rules must define subscriberRole, dependentRole, and primaryPlanRule");
+                || rules.primaryPlanRule() == null
+                || rules.assumptionLabel() == null
+                || rules.assumptionLabel().isBlank()) {
+            throw new IllegalStateException(
+                    "COB rules must define subscriberRole, dependentRole, primaryPlanRule, and assumptionLabel"
+            );
         }
         if (rules.subscriberRole().trim().equalsIgnoreCase(rules.dependentRole().trim())) {
             throw new IllegalStateException("COB subscriberRole and dependentRole must be different");
@@ -137,7 +141,7 @@ public class FileDataRepository {
                 requiredValue(record, "insurer"),
                 requiredValue(record, "patientId"),
                 requiredValue(record, "memberRole"),
-                parseBoolean(requiredValue(record, "active")),
+                parseOptionalBoolean(record, "active"),
                 parseOptionalBoolean(record, "eligibilityVerified"),
                 parseOptionalDate(record, "effectiveFrom"),
                 parseOptionalDate(record, "effectiveTo"),
@@ -164,14 +168,6 @@ public class FileDataRepository {
             throw new IllegalArgumentException("Column '" + column + "' must not be blank");
         }
         return value;
-    }
-
-    private boolean parseBoolean(String value) {
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "true" -> true;
-            case "false" -> false;
-            default -> throw new IllegalArgumentException("Column 'active' must be true or false");
-        };
     }
 
     private Boolean parseOptionalBoolean(CSVRecord record, String column) {

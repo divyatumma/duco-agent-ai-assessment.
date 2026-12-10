@@ -8,7 +8,7 @@ public record InsurancePolicy(
         String insurer,
         String patientId,
         String memberRole,
-        boolean active,
+        Boolean active,
         Boolean eligibilityVerified,
         LocalDate effectiveFrom,
         LocalDate effectiveTo,

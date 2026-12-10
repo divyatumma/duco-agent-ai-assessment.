@@ -1,4 +1,4 @@
-COORDINATION OF BENEFITS AND PRE-AUTHORIZATION REVIEW - DRAFT
+{{documentTitle}}
 NOT AN APPROVAL OR GUARANTEE OF PAYMENT
 
 To: {{insurer}}
@@ -13,6 +13,8 @@ Policy number: {{policyNumber}}
 Verified diagnosis: {{diagnosis}}
 Proposed procedure: {{procedureName}}
 Procedure codes: {{procedureCodes}}
+Itemized procedures and amounts: {{itemizedProcedures}}
+Clinical justification (verified information only): {{clinicalJustification}}
 Provider: {{providerName}}
 Facility: {{facilityName}}
 Provider address: {{providerAddress}}
@@ -20,22 +22,20 @@ Provider contact: {{providerContact}}
 Provider identifier: {{providerId}}
 
 Billed amount: {{billedAmount}}
-Requested coordination/pre-authorization amount: {{requestedAmount}}
+{{requestAmountLabel}}: {{requestedAmount}}
 Calculated eligible expense: {{eligibleAmount}}
 Calculated primary payment estimate (not confirmed): {{primaryPaymentEstimate}}
 Confirmed primary insurer payment: {{primaryConfirmedPayment}}
 Calculated secondary payment estimate (not confirmed): {{secondaryPaymentEstimate}}
 Confirmed secondary insurer payment: {{secondaryConfirmedPayment}}
 Supporting documents: {{supportingDocuments}}
-Authorization details: {{authorizationDetails}}
+Authorization status: {{authorizationStatus}}
+Claim review status: {{claimReviewStatus}}
 Claim calculation status: {{calculationStatus}}
 
 Dear Claims Team,
 
-Please review this request under the applicable coordination-of-benefits and
-pre-authorization rules. The primary insurer's adjudication and payment have not
-been confirmed. No assumption is made that the secondary insurer will pay the
-remaining balance; any payment is subject to policy terms and your determination.
+{{requestInstruction}} Any payment is subject to policy terms and your determination.
 
 This is a draft for provider review and completion. It is not a claim submission,
 authorization, coverage determination, or promise of payment.

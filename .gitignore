@@ -1,0 +1,15 @@
+# Python virtual environment
+agent/.venv/
+
+# Python cache
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Java build output
+backend/target/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
