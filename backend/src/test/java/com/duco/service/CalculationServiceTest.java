@@ -7,7 +7,9 @@ import com.duco.model.CobRules.ProcedureCoverageRule;
 import com.duco.model.InsurancePolicy;
 import com.duco.dto.AnalyzeClaimRequest;
 import com.duco.repository.FileDataRepository;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.io.DefaultResourceLoader;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -183,6 +185,54 @@ class CalculationServiceTest {
 
         assertEquals(new BigDecimal("1.25"), result.primaryPlan().insurerPayment());
         assertEquals(new BigDecimal("0.75"), result.primaryPlan().copayApplied());
+    }
+
+    @Test
+    void doesNotInventPaymentAmountsWithoutAResolvedCobDecision() {
+        FileDataRepository repository = new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper().findAndRegisterModules(),
+                "classpath:data/policies.csv",
+                "classpath:data/coverage_rules.json"
+        );
+        CalculationService service = new CalculationService(repository, new ValidationService());
+        AnalyzeClaimRequest claim = new AnalyzeClaimRequest(
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                new BigDecimal("450000.00"),
+                null,
+                List.of(
+                        new AnalyzeClaimRequest.ProcedureRequest(
+                                null, null, null, new BigDecimal("350000.00")),
+                        new AnalyzeClaimRequest.ProcedureRequest(
+                                null, null, null, new BigDecimal("100000.00"))
+                ),
+                null,
+                null,
+                null
+        );
+        CobDecision unresolvedDecision = new CobDecision(
+                null,
+                null,
+                "No verified policy data is available.",
+                List.of(),
+                true
+        );
+
+        CalculationResult result = service.calculate(claim, unresolvedDecision);
+
+        assertEquals(CalculationResult.Status.MANUAL_REVIEW_REQUIRED, result.status());
+        assertEquals(new BigDecimal("450000.00"), result.billedAmount());
+        assertNull(result.eligibleExpense());
+        assertNull(result.primaryPlan());
+        assertNull(result.secondaryPlan());
+        assertNull(result.totalInsurerPayment());
+        assertNull(result.outOfPocket());
     }
 
     private CalculationService service(CobRules rules) {

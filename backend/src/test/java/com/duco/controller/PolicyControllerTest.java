@@ -48,6 +48,19 @@ class PolicyControllerTest {
         verify(policyService).getPolicies("AARAV001");
     }
 
+    @Test
+    void returnsEmptyPolicyListWhenPatientHasNoPolicies() throws Exception {
+        when(policyService.getPolicies("patient-without-policy"))
+                .thenReturn(new PolicyResponse("patient-without-policy", List.of()));
+
+        mockMvc.perform(get("/api/policies/patient-without-policy").accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.patientId").value("patient-without-policy"))
+                .andExpect(jsonPath("$.policies").isEmpty());
+
+        verify(policyService).getPolicies("patient-without-policy");
+    }
+
     private InsurancePolicy policy(String id, String insurer, String role) {
         return new InsurancePolicy(
                 id,

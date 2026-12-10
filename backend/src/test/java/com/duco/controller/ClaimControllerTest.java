@@ -116,6 +116,36 @@ class ClaimControllerTest {
     }
 
     @Test
+    void rejectsNegativeClaimAndProcedureAmounts() throws Exception {
+        mockMvc.perform(post("/api/claims/analyze")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "patientId": "AARAV001",
+                                  "patientName": "Aarav Sen",
+                                  "patientNameVerified": true,
+                                  "claimType": "SURGERY",
+                                  "diagnosis": "Complete ACL tear",
+                                  "diagnosisVerified": true,
+                                  "serviceDate": "2026-04-01",
+                                  "claimAmount": -100.00,
+                                  "procedures": [
+                                    {
+                                      "procedureCode": "ACL",
+                                      "description": "ACL reconstruction",
+                                      "medicalCodeVerified": true,
+                                      "amount": -100.00
+                                    }
+                                  ]
+                                }
+                                """))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error").exists());
+
+        verifyNoInteractions(claimService);
+    }
+
+    @Test
     void returnsConsistentErrorForMalformedJson() throws Exception {
         mockMvc.perform(post("/api/claims/analyze")
                         .contentType(MediaType.APPLICATION_JSON)

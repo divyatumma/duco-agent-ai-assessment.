@@ -69,7 +69,7 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> handleUnexpected(Exception exception) {
-        logger.error("Unexpected request failure", exception);
+        logger.error("Unexpected request failure ({})", exception.getClass().getSimpleName());
         return error(HttpStatus.INTERNAL_SERVER_ERROR, "An unexpected server error occurred");
     }
 

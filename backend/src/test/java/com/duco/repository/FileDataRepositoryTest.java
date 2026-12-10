@@ -8,6 +8,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.io.DefaultResourceLoader;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.file.Files;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -90,6 +92,80 @@ class FileDataRepositoryTest {
     }
 
     @Test
+    void rejectsMissingPolicyFile() {
+        Path missingFile = tempDirectory.resolve("missing-policies.csv");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> repositoryFor(missingFile).findPolicies()
+        );
+
+        assertTrue(exception.getMessage().contains("Policy data file not found"));
+    }
+
+    @Test
+    void rejectsIncompletePolicyCsvHeaders() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies-incomplete.csv");
+        Files.writeString(csvFile, "policyId,insurer,patientId\n");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> repositoryFor(csvFile).findPolicies()
+        );
+
+        assertTrue(exception.getMessage().contains("missing required headers"));
+    }
+
+    @Test
+    void rejectsMalformedPolicyCsvSyntax() throws IOException {
+        Path csvFile = tempDirectory.resolve("policies-malformed.csv");
+        Files.writeString(csvFile, """
+                policyId,insurer,patientId,memberRole,active,eligibilityVerified,effectiveFrom,effectiveTo,deductibleRemaining,coinsuranceRate,copay,remainingPlanLimit
+                "unterminated
+                """);
+
+        UncheckedIOException exception = assertThrows(
+                UncheckedIOException.class,
+                () -> repositoryFor(csvFile).findPolicies()
+        );
+
+        assertNotNull(exception.getCause());
+    }
+
+    @Test
+    void rejectsMissingCobRulesFile() {
+        Path missingFile = tempDirectory.resolve("missing-rules.json");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> repositoryForRules(missingFile).loadCobRules()
+        );
+
+        assertTrue(exception.getMessage().contains("COB rules file not found"));
+    }
+
+    @Test
+    void rejectsMalformedCobRulesJson() throws IOException {
+        Path rulesFile = tempDirectory.resolve("rules-malformed.json");
+        Files.writeString(rulesFile, "{ invalid");
+
+        assertThrows(UncheckedIOException.class, () -> repositoryForRules(rulesFile).loadCobRules());
+    }
+
+    @Test
+    void rejectsIncompleteCobRulesJson() throws IOException {
+        Path rulesFile = tempDirectory.resolve("rules-incomplete.json");
+        Files.writeString(rulesFile, "{}");
+
+        IllegalStateException exception = assertThrows(
+                IllegalStateException.class,
+                () -> repositoryForRules(rulesFile).loadCobRules()
+        );
+
+        assertTrue(exception.getMessage().contains("subscriberRole"));
+    }
+
+    @Test
     void loadsConfiguredCobRules() {
         FileDataRepository repository = new FileDataRepository(
                 new DefaultResourceLoader(),
@@ -120,6 +196,15 @@ class FileDataRepositoryTest {
                 new ObjectMapper(),
                 csvFile.toUri().toString(),
                 "classpath:data/coverage_rules.json"
+        );
+    }
+
+    private FileDataRepository repositoryForRules(Path rulesFile) {
+        return new FileDataRepository(
+                new DefaultResourceLoader(),
+                new ObjectMapper(),
+                "classpath:data/policies.csv",
+                rulesFile.toUri().toString()
         );
     }
 }

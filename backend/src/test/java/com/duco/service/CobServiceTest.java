@@ -106,6 +106,18 @@ class CobServiceTest {
     }
 
     @Test
+    void requiresManualReviewWhenNoPolicyRecordsAreFound() {
+        CobService service = new CobService(repositoryWithPolicies(List.of()));
+
+        CobResultResponse result = service.determine("patient-under-test");
+
+        assertTrue(result.reviewRequired());
+        assertNull(result.primaryPlan());
+        assertNull(result.secondaryPlan());
+        assertTrue(result.reason().contains("No policy records were found"));
+    }
+
+    @Test
     void rejectsBlankPatientIdBeforeLoadingPolicies() {
         FileDataRepository repository = mock(FileDataRepository.class);
         CobService service = new CobService(repository);
@@ -128,6 +140,13 @@ class CobServiceTest {
                         RoundingMode.HALF_UP,
                         Map.of()
                 ));
+        return repository;
+    }
+
+    private FileDataRepository repositoryWithPolicies(List<InsurancePolicy> policies) {
+        FileDataRepository repository =
+                repositoryWithRule(CobRules.PrimaryPlanRule.SUBSCRIBER_PRIMARY);
+        when(repository.findPolicies()).thenReturn(policies);
         return repository;
     }
 
