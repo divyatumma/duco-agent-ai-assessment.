@@ -1,0 +1,37 @@
+{
+  "patientId": "AARAV-SEN",
+  "patientName": "Aarav Sen",
+  "patientNameVerified": true,
+  "claimType": "SURGERY",
+  "diagnosis": "Complete ACL tear with medial meniscus tear",
+  "diagnosisVerified": true,
+  "serviceDate": "2026-12-15",
+  "claimAmount": 450000,
+  "requestedAmount": 450000,
+  "procedures": [
+    {
+      "procedureCode": "29888",
+      "description": "Arthroscopically aided ACL reconstruction",
+      "medicalCodeVerified": true,
+      "amount": 350000
+    },
+    {
+      "procedureCode": "29881",
+      "description": "Arthroscopy, knee, surgical; with meniscectomy",
+      "medicalCodeVerified": true,
+      "amount": 100000
+    }
+  ],
+  "supportingDocuments": [
+    "aarav_mri_report.pdf",
+    "surgeon_estimate.jpg"
+  ],
+  "supportingDocumentsVerified": true,
+  "providerInfo": {
+    "providerName": "Dr. R. Menon",
+    "facilityName": null,
+    "address": null,
+    "providerId": null,
+    "verified": false
+  }
+}

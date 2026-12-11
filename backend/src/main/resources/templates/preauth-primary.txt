@@ -1,38 +1,43 @@
 {{documentTitle}}
-NOT AN APPROVAL OR GUARANTEE OF PAYMENT
+Claim reference: {{claimId}}
+Status: {{authorizationStatus}}
 
-To: {{insurer}}
-Claim ID: {{claimId}}
-Payer role: Primary insurer
+To: Pre-Authorization / Claims Department, {{insurer}}
+Payer role: Primary
 
-Patient name: {{patientName}}
-Member ID: {{memberId}}
-Policy number: {{policyNumber}}
-Verified diagnosis: {{diagnosis}}
-Proposed procedure: {{procedureName}}
-Procedure codes: {{procedureCodes}}
-Itemized procedures and amounts: {{itemizedProcedures}}
-Clinical justification (verified information only): {{clinicalJustification}}
-Provider: {{providerName}}
-Facility: {{facilityName}}
-Provider address: {{providerAddress}}
-Provider contact: {{providerContact}}
-Provider identifier: {{providerId}}
+1. MEMBER
+   Patient name:   {{patientName}}
+   Member ID:      {{memberId}}
+   Policy number:  {{policyNumber}}
 
-Billed amount: {{billedAmount}}
-{{requestAmountLabel}}: {{requestedAmount}}
-Calculated eligible expense: {{eligibleAmount}}
-Calculated primary payment estimate (not confirmed): {{primaryPaymentEstimate}}
-Confirmed primary insurer payment: {{primaryConfirmedPayment}}
-Supporting documents: {{supportingDocuments}}
-Authorization status: {{authorizationStatus}}
-Claim review status: {{claimReviewStatus}}
-Claim calculation status: {{calculationStatus}}
+2. CLINICAL INFORMATION
+   Diagnosis:      {{diagnosis}}
+   {{clinicalJustification}}
 
-Dear Claims Team,
+3. PROCEDURES
+   Procedure code(s): {{procedureCodes}}
+   Procedure name(s): {{procedureName}}
+{{itemizedProcedures}}
 
-{{requestInstruction}} The cost figures above distinguish the billed and requested
-amounts from calculated estimates. {{financialStatusDisclaimer}}
+4. AMOUNTS
+   Billed amount:                   {{billedAmount}}
+   {{requestAmountLabel}}:  {{requestedAmount}}
+   Estimated eligible expense:      {{eligibleAmount}}
+   Estimated primary payment:       {{primaryPaymentEstimate}}
+   Confirmed primary payment:       {{primaryConfirmedPayment}}
+   Calculation status:              {{calculationStatus}}
+   {{financialStatusDisclaimer}}
 
-This is a draft for provider review and completion. It is not a claim submission,
-authorization, coverage determination, or promise of payment.
+5. PROVIDER
+   Provider:       {{providerName}}
+   Facility:       {{facilityName}}
+   Address:        {{providerAddress}}
+   Provider ID:    {{providerId}}
+
+6. SUPPORTING DOCUMENTS
+   {{supportingDocuments}}
+
+7. REQUEST
+   {{requestInstruction}}
+
+Review status: {{claimReviewStatus}}

@@ -13,6 +13,7 @@ from document_extraction import (
     extract_document,
 )
 from graph import run_workflow
+from seed_prefill import apply_seed
 
 
 UNKNOWN_VALUE = "Not available — verification required"
@@ -276,12 +277,21 @@ def _save_uploaded_file(document_key: str, uploaded_file: Any) -> None:
     extractions[document_key] = extraction
 
 
-def _collect_documents() -> list[str]:
+SCENARIO_DOCS = {
+    "aarav_surgery": {"aarav_mri_report", "surgeon_estimate"},
+    "priya_pt": {"priya_pt_invoice"},
+}
+
+
+def _collect_documents(scenario_key: str | None = None) -> list[str]:
+    """Supporting documents for ONE claim only, so another patient's file is never attached."""
     stored_documents = st.session_state.get("uploaded_document_content", {})
     return [
         document["filename"]
         for document_key, document in stored_documents.items()
-        if document_key != "user_query" and document.get("filename")
+        if document_key != "user_query"
+        and document.get("filename")
+        and (scenario_key is None or document_key in SCENARIO_DOCS.get(scenario_key, set()))
     ]
 
 
@@ -427,18 +437,15 @@ def _render_procedure_inputs(scenario_key: str, scenario: dict[str, Any]) -> lis
         st.markdown(f"**Procedure {index}**")
         code = st.text_input(
             "Procedure code",
-            value=procedure["code"],
             key=f"{scenario_key}_procedure_{index}_code",
         )
         description = st.text_input(
             "Procedure description",
-            value=procedure["description"],
             key=f"{scenario_key}_procedure_{index}_description",
             help=procedure["note"],
         )
         amount = st.text_input(
             "Procedure line amount (INR)",
-            value=procedure["amount"],
             key=f"{scenario_key}_procedure_{index}_amount",
         )
         code_verified = st.checkbox(
@@ -465,8 +472,8 @@ def _render_claim_form(
 ) -> tuple[dict[str, Any], list[str]]:
     st.subheader("Claim details")
     st.caption(
-        "Patient IDs, service dates, and unprovided benefit information are not "
-        "pre-filled. Enter the actual backend patient ID and verify all details."
+        "Values are pre-filled from the repository seed data (data/claim_requests). "
+        "Review them; the service date still needs your verification tick."
     )
 
     patient_id = st.text_input(
@@ -477,7 +484,6 @@ def _render_claim_form(
     _render_extracted_candidates(("patient_name",))
     patient_name = st.text_input(
         "Patient name",
-        value=scenario["patient_name"],
         key=f"{scenario_key}_patient_name",
     )
     patient_name_verified = st.checkbox(
@@ -487,13 +493,11 @@ def _render_claim_form(
     )
     claim_type = st.text_input(
         "Claim type",
-        value=scenario["claim_type"],
         key=f"{scenario_key}_claim_type",
     )
     _render_extracted_candidates(("diagnosis",))
     diagnosis = st.text_input(
         "Diagnosis",
-        value=scenario["diagnosis"],
         key=f"{scenario_key}_diagnosis",
         help="Prefilled scenario text is not treated as clinically verified.",
     )
@@ -520,7 +524,6 @@ def _render_claim_form(
     )
     claim_amount = st.text_input(
         "Claim amount (INR)",
-        value=scenario["claim_amount"],
         key=f"{scenario_key}_claim_amount",
     )
     requested_amount = st.text_input(
@@ -541,9 +544,6 @@ def _render_claim_form(
             ),
             "address": st.text_input(
                 "Provider address", key=f"{scenario_key}_provider_address"
-            ),
-            "contact_details": st.text_input(
-                "Provider contact details", key=f"{scenario_key}_provider_contact"
             ),
             "provider_id": st.text_input(
                 "Provider ID", key=f"{scenario_key}_provider_id"
@@ -818,10 +818,14 @@ def main() -> None:
         key for key, scenario in SCENARIOS.items() if scenario["label"] == selected_label
     )
     scenario = SCENARIOS[scenario_key]
+    seeded = apply_seed(scenario_key, scenario)
+    if st.button("Reload seeded repository data"):
+        seeded = apply_seed(scenario_key, scenario, force=True)
+    st.caption("Form pre-filled from repository seed data." if seeded else "No seed file found; using built-in scenario defaults.")
     request, validation_errors = _render_claim_form(
         scenario_key,
         scenario,
-        _collect_documents(),
+        _collect_documents(scenario_key),
     )
     validation_errors.extend(document_review_errors)
 

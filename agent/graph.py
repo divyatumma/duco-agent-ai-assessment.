@@ -7,11 +7,15 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 
 from api_client import DuCOApiClient
+import build_claim_requests
+import multimodal_check
 
 
 class AgentState(TypedDict, total=False):
     claim_request: dict[str, Any]
     patient_id: str
+    from_documents: bool
+    multimodal_report: dict[str, Any]
     policies: dict[str, Any]
     cob: dict[str, Any]
     claim_analysis: dict[str, Any]
@@ -75,6 +79,67 @@ def _append_response_messages(
         if isinstance(message, str) and message and message not in warnings:
             warnings.append(message)
     return {"warnings": warnings}
+
+
+def multimodal_extract_node(state: AgentState) -> dict[str, Any]:
+    """Run multimodal checks and build a claim request when not pre-supplied."""
+    if isinstance(state.get("claim_request"), Mapping) and not state.get("from_documents"):
+        return {}
+
+    try:
+        report = multimodal_check.run()
+    except Exception as exc:
+        return _error_update(state, "multimodal_extract", f"Multimodal extraction failed: {exc}")
+
+    checks = report.get("checks", []) if isinstance(report, Mapping) else []
+    failed = [c for c in checks if isinstance(c, Mapping) and c.get("status") == "FAIL"]
+    if failed:
+        details = "; ".join(
+            f"{c.get('check', 'unknown')}: {c.get('detail') or 'FAIL'}" for c in failed
+        )
+        return {
+            "multimodal_report": dict(report) if isinstance(report, Mapping) else {},
+            **_error_update(state, "multimodal_extract", f"Multimodal checks failed: {details}"),
+        }
+
+    try:
+        built_claims = build_claim_requests.build()
+    except (Exception, SystemExit) as exc:
+        return {
+            "multimodal_report": dict(report) if isinstance(report, Mapping) else {},
+            **_error_update(state, "multimodal_extract", f"Failed to build claim requests: {exc}"),
+        }
+
+    target_claim_id = state.get("claim_id")
+    target_patient_id = state.get("patient_id")
+    matched_request: dict[str, Any] | None = None
+
+    if isinstance(target_claim_id, str) and target_claim_id.strip():
+        if target_claim_id in built_claims:
+            matched_request = dict(built_claims[target_claim_id])
+    if matched_request is None and isinstance(target_patient_id, str) and target_patient_id.strip():
+        for req in built_claims.values():
+            if isinstance(req, Mapping) and req.get("patientId") == target_patient_id:
+                matched_request = dict(req)
+                break
+
+    if matched_request is None:
+        return {
+            "multimodal_report": dict(report) if isinstance(report, Mapping) else {},
+            **_error_update(
+                state,
+                "multimodal_extract",
+                "No built claim request matched the requested patient_id or claim_id.",
+            ),
+        }
+
+    updates: dict[str, Any] = {
+        "claim_request": matched_request,
+        "multimodal_report": dict(report) if isinstance(report, Mapping) else {},
+    }
+    if not target_patient_id and matched_request.get("patientId"):
+        updates["patient_id"] = matched_request["patientId"]
+    return updates
 
 
 def input_node(state: AgentState) -> dict[str, Any]:
@@ -435,6 +500,14 @@ def _has_insurer(policy: Any) -> bool:
     )
 
 
+def _after_multimodal_extract(state: AgentState) -> str:
+    return (
+        "validate_input"
+        if "multimodal_extract" not in state.get("errors", {}) and not state.get("error")
+        else "finalize"
+    )
+
+
 def _after_input(state: AgentState) -> str:
     return "policy" if state.get("patient_id") and not state.get("errors") else "finalize"
 
@@ -522,6 +595,7 @@ def finalize_node(state: AgentState) -> dict[str, Any]:
 def build_graph():
     graph = StateGraph(AgentState)
 
+    graph.add_node("multimodal_extract", multimodal_extract_node)
     graph.add_node("validate_input", input_node)
     graph.add_node("policy", policy_node)
     graph.add_node("cob", cob_node)
@@ -530,7 +604,12 @@ def build_graph():
     graph.add_node("letters", letter_node)
     graph.add_node("finalize", finalize_node)
 
-    graph.add_edge(START, "validate_input")
+    graph.add_edge(START, "multimodal_extract")
+    graph.add_conditional_edges(
+        "multimodal_extract",
+        _after_multimodal_extract,
+        {"validate_input": "validate_input", "finalize": "finalize"},
+    )
     graph.add_conditional_edges(
         "validate_input",
         _after_input,
@@ -561,29 +640,62 @@ def build_graph():
     return graph.compile()
 
 
-def run_workflow(claim_request: Any) -> dict[str, Any]:
-    state = build_graph().invoke({"claim_request": claim_request})
+def run_workflow(
+    claim_request: Any = None,
+    *,
+    patient_id: str | None = None,
+    claim_id: str | None = None,
+    from_documents: bool = False,
+) -> dict[str, Any]:
+    initial_state: AgentState = {}
+    if claim_request is not None:
+        initial_state["claim_request"] = claim_request
+    if patient_id is not None:
+        initial_state["patient_id"] = patient_id
+    if claim_id is not None:
+        initial_state["claim_id"] = claim_id
+    if from_documents:
+        initial_state["from_documents"] = True
+    state = build_graph().invoke(initial_state)
     return state["final_result"]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Run the DuCO workflow using a JSON claim request."
+        description="Run the DuCO workflow using a JSON claim request or multimodal documents."
     )
     parser.add_argument(
         "claim_request",
+        nargs="?",
         type=Path,
         help="Path to a JSON object matching the backend AnalyzeClaimRequest.",
     )
+    parser.add_argument(
+        "--patient-id",
+        help="Select claim request built from multimodal documents by patient ID.",
+    )
+    parser.add_argument(
+        "--claim-id",
+        help="Select claim request built from multimodal documents by claim ID.",
+    )
     args = parser.parse_args()
 
-    try:
-        with args.claim_request.open(encoding="utf-8") as request_file:
-            claim_request = json.load(request_file)
-    except (OSError, json.JSONDecodeError) as exc:
-        parser.error(f"Could not read claim request JSON: {exc}")
+    if args.claim_request is not None:
+        try:
+            with args.claim_request.open(encoding="utf-8") as request_file:
+                claim_request = json.load(request_file)
+        except (OSError, json.JSONDecodeError) as exc:
+            parser.error(f"Could not read claim request JSON: {exc}")
+        result = run_workflow(claim_request)
+    elif args.patient_id or args.claim_id:
+        result = run_workflow(
+            patient_id=args.patient_id,
+            claim_id=args.claim_id,
+            from_documents=True,
+        )
+    else:
+        parser.error("Provide a claim_request JSON path or --patient-id / --claim-id.")
 
-    result = run_workflow(claim_request)
     print(json.dumps(result, ensure_ascii=False, indent=2))
     return 1 if result["errors"] else 0
 

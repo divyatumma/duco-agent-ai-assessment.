@@ -1,0 +1,128 @@
+{
+  "checks": [
+    {
+      "check": "priya_pt_invoice: extracted",
+      "status": "PASS",
+      "detail": "OCR, conf=94.83, missing=['procedure_codes']"
+    },
+    {
+      "check": "aarav_mri_report: extracted",
+      "status": "PASS",
+      "detail": "PDF text, conf=None, missing=[]"
+    },
+    {
+      "check": "surgeon_estimate: extracted",
+      "status": "PASS",
+      "detail": "OCR, conf=94.78, missing=[]"
+    },
+    {
+      "check": "user_query: extracted",
+      "status": "PASS",
+      "detail": "Plain text, conf=None, missing=[]"
+    },
+    {
+      "check": "priya_pt_invoice: patient match",
+      "status": "PASS",
+      "detail": "priya sen -> PRIYA-SEN, 2 policies on file (dual coverage)"
+    },
+    {
+      "check": "aarav_mri_report: patient match",
+      "status": "PASS",
+      "detail": "aarav sen -> AARAV-SEN, 2 policies on file (dual coverage)"
+    },
+    {
+      "check": "surgeon_estimate: patient match",
+      "status": "PASS",
+      "detail": "aarav sen -> AARAV-SEN, 2 policies on file (dual coverage)"
+    },
+    {
+      "check": "invoice: CPT inferred",
+      "status": "PASS",
+      "detail": "[{\"code\": \"97161\", \"description\": \"PT evaluation\", \"billedAmount\": \"5000\", \"source\": \"inferred\"}, {\"code\": \"97110\", \"description\": \"Therapeutic exercise\", \"billedAmount\": \"25000\", \"source\": \"inferred\"}]"
+    },
+    {
+      "check": "invoice: line items = total",
+      "status": "PASS",
+      "detail": "30000 vs 30000"
+    },
+    {
+      "check": "invoice: 97161 covered",
+      "status": "PASS",
+      "detail": "pre-auth not required"
+    },
+    {
+      "check": "invoice: 97110 covered",
+      "status": "PASS",
+      "detail": "pre-auth not required"
+    },
+    {
+      "check": "estimate: line items = total",
+      "status": "PASS",
+      "detail": "[Decimal('350000'), Decimal('100000'), Decimal('450000')]"
+    },
+    {
+      "check": "estimate: 29888 in both insurers' rules",
+      "status": "PASS",
+      "detail": "pre-auth required=True"
+    },
+    {
+      "check": "estimate: 29888 supported by MRI",
+      "status": "PASS",
+      "detail": "diagnosis in radiology report"
+    },
+    {
+      "check": "estimate: 29881 in both insurers' rules",
+      "status": "PASS",
+      "detail": "pre-auth required=True"
+    },
+    {
+      "check": "estimate: 29881 supported by MRI",
+      "status": "PASS",
+      "detail": "diagnosis in radiology report"
+    },
+    {
+      "check": "MRI date precedes surgery date",
+      "status": "PASS",
+      "detail": ""
+    },
+    {
+      "check": "query: intents detected",
+      "status": "PASS",
+      "detail": "coordination_order, out_of_pocket, preauth_letters"
+    }
+  ],
+  "claims_built_from_documents": [
+    {
+      "claimId": "CLM-PRIYA-PT",
+      "patientId": "PRIYA-SEN",
+      "procedures": [
+        {
+          "code": "97161",
+          "description": "PT evaluation",
+          "billedAmount": "5000",
+          "source": "inferred"
+        },
+        {
+          "code": "97110",
+          "description": "Therapeutic exercise",
+          "billedAmount": "25000",
+          "source": "inferred"
+        }
+      ]
+    },
+    {
+      "claimId": "CLM-AARAV-ACL",
+      "patientId": "AARAV-SEN",
+      "procedures": [
+        {
+          "code": "29888",
+          "billedAmount": "350000"
+        },
+        {
+          "code": "29881",
+          "billedAmount": "100000"
+        }
+      ]
+    }
+  ]
+}

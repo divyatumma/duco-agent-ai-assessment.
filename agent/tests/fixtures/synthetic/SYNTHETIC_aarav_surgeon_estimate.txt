@@ -1,8 +1,0 @@
-SYNTHETIC TEST FIXTURE - NOT AN ORIGINAL ASSESSMENT DOCUMENT
-Patient Name: Aarav Sen
-Planned Surgery Date: 2026-12-15
-CPT code: 29888
-Item amount: INR 350000
-CPT code: 29881
-Item amount: INR 100000
-Estimated total: INR 450000

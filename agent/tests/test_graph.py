@@ -390,6 +390,64 @@ class WorkflowTests(unittest.TestCase):
         mock_client.get_policies.assert_not_called()
         mock_client.get_cob.assert_not_called()
 
+    @patch("graph.build_claim_requests.build")
+    @patch("graph.multimodal_check.run")
+    @patch("graph.client")
+    def test_multimodal_extract_fail_routes_to_finalize_with_error(
+        self, mock_client, mock_mc_run, mock_bcr_build
+    ):
+        mock_mc_run.return_value = {
+            "checks": [
+                {"check": "invoice: line items = total", "status": "FAIL", "detail": "mismatch"}
+            ]
+        }
+
+        final = build_graph().invoke({"patient_id": "PRIYA-SEN"})["final_result"]
+
+        self.assertIn("multimodal_extract", final["errors"])
+        self.assertTrue(final["manual_review_required"])
+        mock_bcr_build.assert_not_called()
+        mock_client.get_policies.assert_not_called()
+
+    @patch("graph.build_claim_requests.build")
+    @patch("graph.multimodal_check.run")
+    @patch("graph.client")
+    def test_multimodal_extract_selects_matching_claim_request(
+        self, mock_client, mock_mc_run, mock_bcr_build
+    ):
+        mock_mc_run.return_value = {
+            "checks": [{"check": "ok", "status": "PASS", "detail": ""}]
+        }
+        priya_req = {**claim_request(), "patientId": "PRIYA-SEN"}
+        aarav_req = {**claim_request(), "patientId": "AARAV-SEN"}
+        mock_bcr_build.return_value = {
+            "CLM-PRIYA-PT": priya_req,
+            "CLM-AARAV-ACL": aarav_req,
+        }
+        mock_client.get_policies.return_value = {"patientId": "PRIYA-SEN", "policies": []}
+        mock_client.get_cob.return_value = {
+            "patientId": "PRIYA-SEN",
+            "primaryPlan": None,
+            "secondaryPlan": None,
+            "reason": "test",
+            "warnings": [],
+            "reviewRequired": True,
+        }
+        mock_client.analyze_claim.return_value = {
+            **claim_response(),
+            "patientId": "PRIYA-SEN",
+        }
+        mock_client.get_claim_result.return_value = {
+            **claim_response(),
+            "patientId": "PRIYA-SEN",
+        }
+
+        final = build_graph().invoke({"claim_id": "CLM-PRIYA-PT"})["final_result"]
+
+        self.assertEqual(final["patient_id"], "PRIYA-SEN")
+        self.assertEqual(final["errors"], {})
+        mock_client.analyze_claim.assert_called_once_with(priya_req)
+
 
 if __name__ == "__main__":
     unittest.main()

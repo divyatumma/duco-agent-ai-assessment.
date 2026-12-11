@@ -1,41 +1,46 @@
 {{documentTitle}}
-NOT AN APPROVAL OR GUARANTEE OF PAYMENT
+Claim reference: {{claimId}}
+Status: {{authorizationStatus}}
 
-To: {{insurer}}
-Claim ID: {{claimId}}
-Payer role: Secondary insurer
-Primary insurer: {{primaryInsurer}}
-Primary insurer adjudication: {{primaryDecision}}
+To: Pre-Authorization / Claims Department, {{insurer}}
+Payer role: Secondary (primary insurer: {{primaryInsurer}})
+Primary adjudication: {{primaryDecision}}
 
-Patient name: {{patientName}}
-Member ID: {{memberId}}
-Policy number: {{policyNumber}}
-Verified diagnosis: {{diagnosis}}
-Proposed procedure: {{procedureName}}
-Procedure codes: {{procedureCodes}}
-Itemized procedures and amounts: {{itemizedProcedures}}
-Clinical justification (verified information only): {{clinicalJustification}}
-Provider: {{providerName}}
-Facility: {{facilityName}}
-Provider address: {{providerAddress}}
-Provider contact: {{providerContact}}
-Provider identifier: {{providerId}}
+1. MEMBER
+   Patient name:   {{patientName}}
+   Member ID:      {{memberId}}
+   Policy number:  {{policyNumber}}
 
-Billed amount: {{billedAmount}}
-{{requestAmountLabel}}: {{requestedAmount}}
-Calculated eligible expense: {{eligibleAmount}}
-Calculated primary payment estimate (not confirmed): {{primaryPaymentEstimate}}
-Confirmed primary insurer payment: {{primaryConfirmedPayment}}
-Calculated secondary payment estimate (not confirmed): {{secondaryPaymentEstimate}}
-Confirmed secondary insurer payment: {{secondaryConfirmedPayment}}
-Supporting documents: {{supportingDocuments}}
-Authorization status: {{authorizationStatus}}
-Claim review status: {{claimReviewStatus}}
-Claim calculation status: {{calculationStatus}}
+2. CLINICAL INFORMATION
+   Diagnosis:      {{diagnosis}}
+   {{clinicalJustification}}
 
-Dear Claims Team,
+3. PROCEDURES
+   Procedure code(s): {{procedureCodes}}
+   Procedure name(s): {{procedureName}}
+{{itemizedProcedures}}
 
-{{requestInstruction}} Any payment is subject to policy terms and your determination.
+4. AMOUNTS
+   Billed amount:                   {{billedAmount}}
+   {{requestAmountLabel}}:  {{requestedAmount}}
+   Estimated eligible expense:      {{eligibleAmount}}
+   Estimated primary payment:       {{primaryPaymentEstimate}}
+   Estimated secondary payment:     {{secondaryPaymentEstimate}}
+   Confirmed primary payment:       {{primaryConfirmedPayment}}
+   Confirmed secondary payment:     {{secondaryConfirmedPayment}}
+   Calculation status:              {{calculationStatus}}
+   {{financialStatusDisclaimer}}
 
-This is a draft for provider review and completion. It is not a claim submission,
-authorization, coverage determination, or promise of payment.
+5. PROVIDER
+   Provider:       {{providerName}}
+   Facility:       {{facilityName}}
+   Address:        {{providerAddress}}
+   Provider ID:    {{providerId}}
+
+6. SUPPORTING DOCUMENTS
+   {{supportingDocuments}}
+
+7. REQUEST
+   {{requestInstruction}}
+
+Review status: {{claimReviewStatus}}

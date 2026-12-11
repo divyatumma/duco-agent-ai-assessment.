@@ -1,0 +1,4 @@
+{
+  "_note": "PLACEHOLDER dates. The backend requires a serviceDate (it checks the policy was effective). Edit freely; the dates are not printed in the letter templates.",
+  "serviceDates": {"CLM-AARAV-ACL": "2026-12-15", "CLM-PRIYA-PT": "2026-11-02"}
+}

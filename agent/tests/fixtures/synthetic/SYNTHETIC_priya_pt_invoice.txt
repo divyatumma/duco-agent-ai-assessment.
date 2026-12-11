@@ -1,6 +1,0 @@
-SYNTHETIC TEST FIXTURE - NOT AN ORIGINAL ASSESSMENT DOCUMENT
-Patient Name: Priya Sen
-Service Date: 2026-06-01
-Description: Physical Therapy Evaluation and Therapeutic Exercise
-Total charges: INR 30000
-No ICD-10 or CPT codes are listed in this synthetic fixture.

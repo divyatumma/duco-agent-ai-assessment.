@@ -1,0 +1,37 @@
+{
+  "patientId": "PRIYA-SEN",
+  "patientName": "Priya Sen",
+  "patientNameVerified": true,
+  "claimType": "PHYSICAL_THERAPY",
+  "diagnosis": "Chronic back pain",
+  "diagnosisVerified": false,
+  "serviceDate": "2026-11-02",
+  "claimAmount": 30000,
+  "requestedAmount": 30000,
+  "procedures": [
+    {
+      "procedureCode": "97161",
+      "description": "Physical therapy evaluation",
+      "medicalCodeVerified": true,
+      "amount": 5000
+    },
+    {
+      "procedureCode": "97110",
+      "description": "Therapeutic exercise",
+      "medicalCodeVerified": true,
+      "amount": 25000
+    }
+  ],
+  "supportingDocuments": [
+    "priya_pt_invoice.png"
+  ],
+  "supportingDocumentsVerified": true,
+  "providerInfo": {
+    "providerName": "WellCare Physio Clinic, Mumbai",
+    "facilityName": null,
+    "address": null,
+    "contactDetails": null,
+    "providerId": null,
+    "verified": false
+  }
+}
