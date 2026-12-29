@@ -55,5 +55,6 @@ def mock_gemini_everywhere(monkeypatch):
     mock_client_cls = MagicMock(return_value=mock_client_instance)
     monkeypatch.setattr("llm_extract.genai.Client", mock_client_cls)
     monkeypatch.setattr("rag.genai.Client", mock_client_cls)
+    monkeypatch.setattr("claim_assistant.genai.Client", mock_client_cls)
     monkeypatch.setattr("google.genai.Client", mock_client_cls)
     return mock_client_instance
