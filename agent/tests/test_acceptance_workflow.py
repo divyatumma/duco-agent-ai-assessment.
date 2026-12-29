@@ -342,7 +342,13 @@ class AcceptanceWorkflowTests(unittest.TestCase):
         )
         with patch.object(graph, "client") as client:
             for key, request, primary, secondary, claim_id in scenarios:
-                policy_response = {"patientId": request["patientId"], "policies": []}
+                policy_response = {
+                    "patientId": request["patientId"],
+                    "policies": [
+                        {"policyId": f"POL-A-{key.upper()}", "insurer": "Insurer1"},
+                        {"policyId": f"POL-B-{key.upper()}", "insurer": "Insurer2"},
+                    ],
+                }
                 cob_response = {
                     "patientId": request["patientId"],
                     "primaryPlan": {"insurer": primary},

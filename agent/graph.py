@@ -10,6 +10,7 @@ from api_client import DuCOApiClient
 import build_claim_requests
 from llm_extract import extract_claim_from_text, validate_document_claim
 import multimodal_check
+from rag import run_policy_rag
 
 
 class AgentState(TypedDict, total=False):
@@ -20,6 +21,8 @@ class AgentState(TypedDict, total=False):
     extracted_claims: dict[str, dict[str, Any] | None]
     needs_review: bool
     review_reason: str
+    rag_query: str
+    rag_result: dict[str, Any] | None
     multimodal_report: dict[str, Any]
     policies: dict[str, Any]
     cob: dict[str, Any]
@@ -305,6 +308,28 @@ def policy_node(state: AgentState) -> dict[str, Any]:
             ),
         }
     return {"policies": policies}
+
+
+def rag_node(state: AgentState) -> dict[str, Any]:
+    """Retrieve per-plan policy clauses, answer with Gemini, and verify citations."""
+    if state.get("error"):
+        return {}
+
+    try:
+        rag_result = run_policy_rag(
+            state.get("policies"),
+            claim_request=state.get("claim_request"),
+            query=state.get("rag_query"),
+        )
+    except Exception as exc:
+        return {
+            "rag_result": None,
+            "needs_review": True,
+            "review_reason": f"rag failed: {type(exc).__name__}: {exc}",
+            **_error_update(state, "rag", str(exc)),
+        }
+
+    return {"rag_result": rag_result}
 
 
 def cob_node(state: AgentState) -> dict[str, Any]:
@@ -619,8 +644,18 @@ def _after_input(state: AgentState) -> str:
 
 def _after_policy(state: AgentState) -> str:
     return (
-        "cob"
+        "rag"
         if "policies" in state and "policy_retrieval" not in state.get("errors", {})
+        else "finalize"
+    )
+
+
+def _after_rag(state: AgentState) -> str:
+    return (
+        "cob"
+        if state.get("rag_result") is not None
+        and "rag" not in state.get("errors", {})
+        and not state.get("needs_review")
         else "finalize"
     )
 
@@ -677,10 +712,18 @@ def finalize_node(state: AgentState) -> dict[str, Any]:
         or state.get("review_required", False)
         or bool(errors)
     )
+    rag_result = state.get("rag_result")
     final_result = {
         "patient_id": state.get("patient_id"),
         "extracted_claims": state.get("extracted_claims"),
         "review_reason": state.get("review_reason"),
+        "rag_answer": rag_result.get("answer") if isinstance(rag_result, Mapping) else None,
+        "cited_clause_ids": (
+            rag_result.get("cited_clause_ids") if isinstance(rag_result, Mapping) else None
+        ),
+        "cited_clauses": (
+            rag_result.get("cited_clauses") if isinstance(rag_result, Mapping) else None
+        ),
         "policy_information": state.get("policies"),
         "cob_findings": state.get("cob"),
         "claim_analysis": state.get("claim_analysis"),
@@ -706,6 +749,7 @@ def build_graph():
     graph.add_node("llm_extract", llm_extract_node)
     graph.add_node("validate_input", input_node)
     graph.add_node("policy", policy_node)
+    graph.add_node("rag", rag_node)
     graph.add_node("cob", cob_node)
     graph.add_node("claim_analysis", claim_analysis_node)
     graph.add_node("claim_result", claim_result_node)
@@ -735,6 +779,11 @@ def build_graph():
     graph.add_conditional_edges(
         "policy",
         _after_policy,
+        {"rag": "rag", "finalize": "finalize"},
+    )
+    graph.add_conditional_edges(
+        "rag",
+        _after_rag,
         {"cob": "cob", "finalize": "finalize"},
     )
     graph.add_conditional_edges(

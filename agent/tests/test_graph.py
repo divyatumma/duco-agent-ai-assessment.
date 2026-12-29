@@ -37,7 +37,13 @@ def claim_request():
 
 
 def policies_response():
-    return {"patientId": PATIENT_ID, "policies": []}
+    return {
+        "patientId": PATIENT_ID,
+        "policies": [
+            {"policyId": "POL-A-PRIYA", "insurer": "Insurer1", "memberRole": "SUBSCRIBER"},
+            {"policyId": "POL-B-PRIYA", "insurer": "Insurer2", "memberRole": "DEPENDENT"},
+        ],
+    }
 
 
 def cob_response(review_required=True):
@@ -424,7 +430,13 @@ class WorkflowTests(unittest.TestCase):
             "CLM-PRIYA-PT": priya_req,
             "CLM-AARAV-ACL": aarav_req,
         }
-        mock_client.get_policies.return_value = {"patientId": "PRIYA-SEN", "policies": []}
+        mock_client.get_policies.return_value = {
+            "patientId": "PRIYA-SEN",
+            "policies": [
+                {"policyId": "POL-A-PRIYA", "insurer": "Insurer1", "memberRole": "SUBSCRIBER"},
+                {"policyId": "POL-B-PRIYA", "insurer": "Insurer2", "memberRole": "DEPENDENT"},
+            ],
+        }
         mock_client.get_cob.return_value = {
             "patientId": "PRIYA-SEN",
             "primaryPlan": None,

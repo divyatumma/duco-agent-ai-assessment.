@@ -40,7 +40,13 @@ def _synthetic_claim_request(
 
 
 def _mock_backend(mock_client, patient_id="SYNTH-JANE-001", claim_id="CLM-SYNTH-001"):
-    mock_client.get_policies.return_value = {"patientId": patient_id, "policies": []}
+    mock_client.get_policies.return_value = {
+        "patientId": patient_id,
+        "policies": [
+            {"policyId": "PLAN_A", "insurer": "Insurer1", "memberRole": "SUBSCRIBER"},
+            {"policyId": "PLAN_B", "insurer": "Insurer2", "memberRole": "DEPENDENT"},
+        ],
+    }
     mock_client.get_cob.return_value = {
         "patientId": patient_id,
         "primaryPlan": {"insurer": "SynthPrimary"},
@@ -80,16 +86,23 @@ def _mock_backend(mock_client, patient_id="SYNTH-JANE-001", claim_id="CLM-SYNTH-
 
 
 def test_complete_claim_continues_to_backend(mock_gemini_everywhere):
-    mock_gemini_everywhere.interactions.create.return_value = SimpleNamespace(
-        output_text=json.dumps(
-            {
-                "patient_name": "Jane Doe",
-                "procedure_codes": ["99213"],
-                "diagnosis": "Acute knee sprain",
-                "total_amount": 1500.0,
-            }
+    default_fn = mock_gemini_everywhere.interactions.create.side_effect
+
+    def _side_effect(*, model, input, response_format=None):
+        if "Policy Clauses:" in input:
+            return default_fn(model=model, input=input, response_format=response_format)
+        return SimpleNamespace(
+            output_text=json.dumps(
+                {
+                    "patient_name": "Jane Doe",
+                    "procedure_codes": ["99213"],
+                    "diagnosis": "Acute knee sprain",
+                    "total_amount": 1500.0,
+                }
+            )
         )
-    )
+
+    mock_gemini_everywhere.interactions.create.side_effect = _side_effect
     req = _synthetic_claim_request()
     original_req = deepcopy(req)
 
@@ -119,6 +132,7 @@ def test_complete_claim_continues_to_backend(mock_gemini_everywhere):
 
 
 def test_missing_total_routes_to_manual_review(mock_gemini_everywhere):
+    mock_gemini_everywhere.interactions.create.side_effect = None
     mock_gemini_everywhere.interactions.create.return_value = SimpleNamespace(
         output_text=json.dumps(
             {
@@ -151,16 +165,23 @@ def test_missing_total_routes_to_manual_review(mock_gemini_everywhere):
 
 
 def test_missing_mri_total_does_not_trigger_review(mock_gemini_everywhere):
-    mock_gemini_everywhere.interactions.create.return_value = SimpleNamespace(
-        output_text=json.dumps(
-            {
-                "patient_name": "Jane Doe",
-                "procedure_codes": [],
-                "diagnosis": "Acute knee sprain",
-                "total_amount": None,
-            }
+    default_fn = mock_gemini_everywhere.interactions.create.side_effect
+
+    def _side_effect(*, model, input, response_format=None):
+        if "Policy Clauses:" in input:
+            return default_fn(model=model, input=input, response_format=response_format)
+        return SimpleNamespace(
+            output_text=json.dumps(
+                {
+                    "patient_name": "Jane Doe",
+                    "procedure_codes": [],
+                    "diagnosis": "Acute knee sprain",
+                    "total_amount": None,
+                }
+            )
         )
-    )
+
+    mock_gemini_everywhere.interactions.create.side_effect = _side_effect
     req = _synthetic_claim_request()
 
     with patch("graph.client") as mock_backend:
@@ -185,6 +206,7 @@ def test_missing_mri_total_does_not_trigger_review(mock_gemini_everywhere):
 
 
 def test_wrong_total_caught_by_record_check(mock_gemini_everywhere):
+    mock_gemini_everywhere.interactions.create.side_effect = None
     mock_gemini_everywhere.interactions.create.return_value = SimpleNamespace(
         output_text=json.dumps(
             {
@@ -247,6 +269,7 @@ def test_invalid_api_key_routes_to_manual_review_without_crashing(mock_gemini_ev
 
 
 def test_several_documents_extracted_separately(mock_gemini_everywhere):
+    default_fn = mock_gemini_everywhere.interactions.create.side_effect
     mri_response = SimpleNamespace(
         output_text=json.dumps(
             {
@@ -267,10 +290,14 @@ def test_several_documents_extracted_separately(mock_gemini_everywhere):
             }
         )
     )
-    mock_gemini_everywhere.interactions.create.side_effect = [
-        mri_response,
-        estimate_response,
-    ]
+    extract_responses = iter([mri_response, estimate_response])
+
+    def _side_effect(*, model, input, response_format=None):
+        if "Policy Clauses:" in input:
+            return default_fn(model=model, input=input, response_format=response_format)
+        return next(extract_responses)
+
+    mock_gemini_everywhere.interactions.create.side_effect = _side_effect
     req = _synthetic_claim_request()
 
     with patch("graph.client") as mock_backend:
@@ -297,7 +324,12 @@ def test_several_documents_extracted_separately(mock_gemini_everywhere):
             },
         )
 
-    assert mock_gemini_everywhere.interactions.create.call_count == 2
+    extraction_calls = [
+        c
+        for c in mock_gemini_everywhere.interactions.create.call_args_list
+        if "Policy Clauses:" not in c.kwargs["input"]
+    ]
+    assert len(extraction_calls) == 2
     assert final["errors"] == {}
     assert final["manual_review_required"] is False
     assert final["extracted_claims"]["aarav_mri_report"]["total_amount"] is None
