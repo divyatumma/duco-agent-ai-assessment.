@@ -8,6 +8,7 @@ from langgraph.graph import END, START, StateGraph
 
 from api_client import DuCOApiClient
 import build_claim_requests
+from llm_extract import extract_claim_from_text, validate_document_claim
 import multimodal_check
 
 
@@ -15,6 +16,10 @@ class AgentState(TypedDict, total=False):
     claim_request: dict[str, Any]
     patient_id: str
     from_documents: bool
+    documents: dict[str, Any]
+    extracted_claims: dict[str, dict[str, Any] | None]
+    needs_review: bool
+    review_reason: str
     multimodal_report: dict[str, Any]
     policies: dict[str, Any]
     cob: dict[str, Any]
@@ -137,9 +142,98 @@ def multimodal_extract_node(state: AgentState) -> dict[str, Any]:
         "claim_request": matched_request,
         "multimodal_report": dict(report) if isinstance(report, Mapping) else {},
     }
+    if not state.get("documents") and isinstance(report, Mapping):
+        report_docs = report.get("documents")
+        if isinstance(report_docs, Mapping):
+            supporting = set(matched_request.get("supportingDocuments") or [])
+            files_map = getattr(multimodal_check, "FILES", {})
+            if supporting and isinstance(files_map, Mapping):
+                selected_docs = {
+                    k: dict(v)
+                    for k, v in report_docs.items()
+                    if isinstance(v, Mapping) and files_map.get(k) in supporting
+                }
+            else:
+                selected_docs = {
+                    k: dict(v)
+                    for k, v in report_docs.items()
+                    if isinstance(v, Mapping)
+                }
+            if selected_docs:
+                updates["documents"] = selected_docs
     if not target_patient_id and matched_request.get("patientId"):
         updates["patient_id"] = matched_request["patientId"]
     return updates
+
+
+def llm_extract_node(state: AgentState) -> dict[str, Any]:
+    """Run per-document LLM extraction via google-genai and cross-check against regex/record."""
+    documents = state.get("documents")
+    from_documents = bool(state.get("from_documents"))
+
+    if not isinstance(documents, Mapping) or not documents:
+        if from_documents:
+            return {
+                "extracted_claims": {},
+                "needs_review": True,
+                "review_reason": "missing document text",
+                **_error_update(
+                    state,
+                    "llm_extract",
+                    "Document text is missing for LLM extraction.",
+                ),
+            }
+        return {}
+
+    extracted_claims: dict[str, dict[str, Any] | None] = {}
+    review_reasons: list[str] = []
+    claim_request = state.get("claim_request")
+    req_mapping = claim_request if isinstance(claim_request, Mapping) else None
+
+    for doc_key, doc_payload in documents.items():
+        if isinstance(doc_payload, Mapping):
+            text = doc_payload.get("text")
+            regex_fields = doc_payload.get("extracted_fields")
+        else:
+            text = doc_payload
+            regex_fields = None
+
+        if not isinstance(text, str) or not text.strip():
+            extracted_claims[doc_key] = None
+            review_reasons.append(f"{doc_key}: missing document text")
+            continue
+
+        try:
+            claim = extract_claim_from_text(text)
+        except Exception as exc:
+            extracted_claims[doc_key] = None
+            review_reasons.append(f"{doc_key}: extraction failed: {type(exc).__name__}")
+            continue
+
+        extracted_claims[doc_key] = claim.model_dump()
+        doc_issues = validate_document_claim(
+            doc_key,
+            claim,
+            regex_fields=regex_fields if isinstance(regex_fields, Mapping) else None,
+            claim_request=req_mapping,
+        )
+        for issue in doc_issues:
+            review_reasons.append(f"{doc_key}: {issue}")
+
+    if review_reasons:
+        reason_str = "; ".join(review_reasons)
+        return {
+            "extracted_claims": extracted_claims,
+            "needs_review": True,
+            "review_reason": reason_str,
+            **_error_update(state, "llm_extract", reason_str),
+        }
+
+    return {
+        "extracted_claims": extracted_claims,
+        "needs_review": False,
+        "review_reason": "",
+    }
 
 
 def input_node(state: AgentState) -> dict[str, Any]:
@@ -501,11 +595,22 @@ def _has_insurer(policy: Any) -> bool:
 
 
 def _after_multimodal_extract(state: AgentState) -> str:
-    return (
-        "validate_input"
-        if "multimodal_extract" not in state.get("errors", {}) and not state.get("error")
-        else "finalize"
-    )
+    if "multimodal_extract" in state.get("errors", {}) or state.get("error"):
+        return "finalize"
+    if state.get("from_documents") or state.get("documents"):
+        return "llm_extract"
+    return "validate_input"
+
+
+def _after_llm_extract(state: AgentState) -> str:
+    if (
+        state.get("needs_review")
+        or state.get("manual_review_required")
+        or "llm_extract" in state.get("errors", {})
+        or state.get("error")
+    ):
+        return "finalize"
+    return "validate_input"
 
 
 def _after_input(state: AgentState) -> str:
@@ -574,6 +679,8 @@ def finalize_node(state: AgentState) -> dict[str, Any]:
     )
     final_result = {
         "patient_id": state.get("patient_id"),
+        "extracted_claims": state.get("extracted_claims"),
+        "review_reason": state.get("review_reason"),
         "policy_information": state.get("policies"),
         "cob_findings": state.get("cob"),
         "claim_analysis": state.get("claim_analysis"),
@@ -596,6 +703,7 @@ def build_graph():
     graph = StateGraph(AgentState)
 
     graph.add_node("multimodal_extract", multimodal_extract_node)
+    graph.add_node("llm_extract", llm_extract_node)
     graph.add_node("validate_input", input_node)
     graph.add_node("policy", policy_node)
     graph.add_node("cob", cob_node)
@@ -608,6 +716,15 @@ def build_graph():
     graph.add_conditional_edges(
         "multimodal_extract",
         _after_multimodal_extract,
+        {
+            "llm_extract": "llm_extract",
+            "validate_input": "validate_input",
+            "finalize": "finalize",
+        },
+    )
+    graph.add_conditional_edges(
+        "llm_extract",
+        _after_llm_extract,
         {"validate_input": "validate_input", "finalize": "finalize"},
     )
     graph.add_conditional_edges(
@@ -646,6 +763,7 @@ def run_workflow(
     patient_id: str | None = None,
     claim_id: str | None = None,
     from_documents: bool = False,
+    documents: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     initial_state: AgentState = {}
     if claim_request is not None:
@@ -656,6 +774,8 @@ def run_workflow(
         initial_state["claim_id"] = claim_id
     if from_documents:
         initial_state["from_documents"] = True
+    if documents is not None:
+        initial_state["documents"] = documents
     state = build_graph().invoke(initial_state)
     return state["final_result"]
 

@@ -74,7 +74,16 @@ def run():
     claims = [{"claimId": "CLM-PRIYA-PT", "patientId": pats["priya_pt_invoice"], "procedures": inferred},
               {"claimId": "CLM-AARAV-ACL", "patientId": pats["surgeon_estimate"],
                "procedures": [{"code": c, "billedAmount": str(a)} for c, a in zip(codes, lines)]}]
-    return {"checks": checks, "claims_built_from_documents": claims}
+    documents = {
+        k: {
+            "text": e["text"],
+            "extracted_fields": e["extracted_fields"],
+            "status": e["status"],
+        }
+        for k, e in ex.items()
+        if k != "user_query"
+    }
+    return {"checks": checks, "claims_built_from_documents": claims, "documents": documents}
 
 if __name__ == "__main__":
     r = run()
